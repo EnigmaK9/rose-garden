@@ -1,0 +1,1038 @@
+<!DOCTYPE html>
+<!--
+  Creation Date: 2026-07-20
+  Last Modified Date: 2026-07-20
+  Description: First-person walkable rose garden on a hill, with a procedural tree and canvas-generated textures.
+  Author: enigmak9
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jardín de Rosas</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#7ec8f0;font-family:system-ui,sans-serif}
+  canvas{display:block}
+  #hud{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+       background:rgba(0,0,0,.45);color:#fff;text-align:center;cursor:pointer;z-index:10}
+  #hud div{max-width:32rem;padding:2rem;line-height:1.7}
+  #hud h1{font-weight:400;letter-spacing:.08em;margin:0 0 1rem}
+  #hud small{opacity:.75}
+  #hud.hidden{display:none}
+  #coach{position:fixed;left:50%;bottom:8vh;transform:translateX(-50%);z-index:6;
+         color:#fff;text-align:center;font-size:1.05rem;letter-spacing:.03em;
+         text-shadow:0 2px 10px rgba(0,0,0,.7);pointer-events:none;line-height:1.9}
+  #coach div{background:rgba(0,0,0,.45);border-radius:2rem;padding:.35rem 1.2rem;margin:.3rem 0;display:none}
+  #coach div.on{display:block}
+  .joy{position:fixed;z-index:5;border-radius:50%;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="hud"><div>
+  <h1>Jardín de Rosas</h1>
+  <p>Haz clic para caminar</p>
+  <small>
+    WASD o flechas para moverte &middot; el mouse para mirar &middot; Shift para correr<br>
+    B respiración guiada &middot; R relajación progresiva &middot; C para calmar la ira<br>
+    M silencia la música &middot; Esc para salir<br>
+    En móvil o tablet: el joystick de la izquierda te mueve, arrastra a la derecha para mirar<br>
+    Con mando: stick izquierdo para moverte, X respirar, Y relajarte, LB calmar la ira
+  </small>
+</div></div>
+
+<div id="coach"><div id="coach-calm"></div><div id="coach-breath"></div><div id="coach-pmr"></div></div>
+
+<!-- Browsers block autoplay, so playback starts on the click that locks the pointer. -->
+<audio id="ambience" src="audio/rose-garden.mp3" loop preload="auto"></audio>
+
+<script type="importmap">
+{"imports":{
+  "three":"https://unpkg.com/three@0.169.0/build/three.module.js",
+  "three/addons/":"https://unpkg.com/three@0.169.0/examples/jsm/"
+}}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+const WORLD = 160;
+const ROSE_COUNT = 7500;
+const PATH_HALF_WIDTH = 2.4;
+const HILL_H = 15, HILL_R = 46;
+const heightAt = (x, z) => HILL_H * Math.exp(-(x * x + z * z) / (2 * HILL_R * HILL_R));
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.95;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+// Warm haze instead of linear blue fog: distance washes out toward the sun,
+// which is what gives the golden-hour shots their depth.
+// Fog off. Key 1 puts it back if the flat horizon ever needs softening.
+const sceneFog = new THREE.FogExp2(0xf0d9a6, 0.0012);
+scene.fog = null;
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 900);
+
+// --- canvas textures ------------------------------------------------------
+// Everything is painted at load time so the scene stays a single self-contained file.
+const paint = (size, draw, repeat = 1) => {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  draw(c.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(repeat, repeat);
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+};
+
+const grassTex = paint(512, (g, s) => {
+  g.fillStyle = '#4b8a2c';
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 9000; i++) {                       // soil and shade mottling
+    const r = Math.random() * 26 + 6;
+    g.fillStyle = `hsla(${86 + Math.random() * 26},${38 + Math.random() * 26}%,${18 + Math.random() * 26}%,.14)`;
+    g.beginPath();
+    g.arc(Math.random() * s, Math.random() * s, r, 0, 7);
+    g.fill();
+  }
+  for (let i = 0; i < 14000; i++) {                      // blade strokes
+    const x = Math.random() * s, y = Math.random() * s, len = 4 + Math.random() * 9;
+    g.strokeStyle = `hsla(${88 + Math.random() * 22},${44 + Math.random() * 30}%,${24 + Math.random() * 30}%,.5)`;
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.lineTo(x + (Math.random() - .5) * 3, y - len);
+    g.stroke();
+  }
+}, 225);
+
+const gravelTex = paint(512, (g, s) => {
+  g.fillStyle = '#b4ada0';
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 26000; i++) {                      // pebbles of mixed size
+    const r = Math.random() < .12 ? 2.5 + Math.random() * 3 : .7 + Math.random() * 1.4;
+    g.fillStyle = `hsla(${34 + Math.random() * 22},${6 + Math.random() * 18}%,${44 + Math.random() * 42}%,.9)`;
+    g.beginPath();
+    g.arc(Math.random() * s, Math.random() * s, r, 0, 7);
+    g.fill();
+  }
+  for (let i = 0; i < 60; i++) {                          // fallen petals on the path
+    g.fillStyle = `hsla(${340 + Math.random() * 20},70%,${58 + Math.random() * 16}%,.55)`;
+    g.beginPath();
+    g.ellipse(Math.random() * s, Math.random() * s, 5, 3, Math.random() * 7, 0, 7);
+    g.fill();
+  }
+}, 4);
+
+const barkTex = paint(512, (g, s) => {
+  g.fillStyle = '#6b4a2c';
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 2200; i++) {                       // vertical fissures
+    const x = Math.random() * s, y = Math.random() * s, h = 30 + Math.random() * 160;
+    g.strokeStyle = `hsla(${22 + Math.random() * 16},${26 + Math.random() * 24}%,${12 + Math.random() * 40}%,.55)`;
+    g.lineWidth = .8 + Math.random() * 3;
+    g.beginPath();
+    g.moveTo(x, y);
+    for (let k = 0; k < 6; k++) g.lineTo(x + (Math.random() - .5) * 9, y + (h / 6) * (k + 1));
+    g.stroke();
+  }
+}, 3);
+
+const leafTex = paint(512, (g, s) => {
+  g.fillStyle = '#2f7d1e';
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 2600; i++) {                       // overlapping leaf shapes
+    const x = Math.random() * s, y = Math.random() * s, r = 6 + Math.random() * 16;
+    g.save();
+    g.translate(x, y);
+    g.rotate(Math.random() * 7);
+    g.fillStyle = `hsla(${88 + Math.random() * 34},${48 + Math.random() * 30}%,${20 + Math.random() * 30}%,.8)`;
+    g.beginPath();
+    g.ellipse(0, 0, r, r * .45, 0, 0, 7);
+    g.fill();
+    g.restore();
+  }
+}, 4);
+
+const petalTex = paint(256, (g, s) => {
+  g.fillStyle = '#ffffff';
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 260; i++) {                        // soft veins running to the tip
+    g.strokeStyle = `rgba(${180 + Math.random() * 60},${150 + Math.random() * 60},${160 + Math.random() * 60},.28)`;
+    g.lineWidth = .6 + Math.random();
+    g.beginPath();
+    g.moveTo(s / 2, s);
+    g.quadraticCurveTo(s / 2 + (Math.random() - .5) * s, s * .5, Math.random() * s, 0);
+    g.stroke();
+  }
+  const grd = g.createLinearGradient(0, s, 0, 0);        // darker base, pale edge
+  grd.addColorStop(0, 'rgba(90,10,30,.45)');
+  grd.addColorStop(.55, 'rgba(255,255,255,0)');
+  grd.addColorStop(1, 'rgba(255,255,255,.35)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, s, s);
+});
+
+// --- sky ------------------------------------------------------------------
+// Low sun: long shadows and a horizon that burns pale gold.
+const sunDir = new THREE.Vector3(0.38, 0.17, -0.91).normalize();
+const sky = new THREE.Mesh(
+  new THREE.SphereGeometry(450, 32, 16),
+  new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    uniforms: {
+      top: { value: new THREE.Color(0x2f86cc) },
+      bottom: { value: new THREE.Color(0xffe7b4) },
+      sunDir: { value: sunDir }
+    },
+    vertexShader: `varying vec3 vDir;
+      void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+    fragmentShader: `uniform vec3 top; uniform vec3 bottom; uniform vec3 sunDir; varying vec3 vDir;
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
+      float noise(vec2 p){
+        vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1,0)), f.x), mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
+      }
+      void main(){
+        float h = clamp(vDir.y * 2.6 + 0.04, 0.0, 1.0);
+        vec3 col = mix(bottom, top, pow(h, 0.7));
+        vec2 uv = vDir.xz / max(vDir.y, 0.08) * 0.55;
+        float cl = noise(uv) * 0.5 + noise(uv * 2.3) * 0.3 + noise(uv * 5.1) * 0.2;
+        cl = smoothstep(0.55, 0.9, cl) * smoothstep(0.0, 0.35, vDir.y);
+        col = mix(col, vec3(0.95, 0.92, 0.86), cl * 0.45);  // clouds catch the warm light
+        float d = max(dot(normalize(vDir), sunDir), 0.0);
+        // tight halo only. a wide one bleaches the whole dome to white
+        col += vec3(1.0, 0.86, 0.55) * pow(d, 160.0) * 1.6;
+        col = mix(col, vec3(0.98, 0.9, 0.72), pow(1.0 - h, 14.0) * 0.35); // horizon burn
+        gl_FragColor = vec4(col, 1.0);
+      }`
+  })
+);
+scene.add(sky);
+
+const sun = new THREE.DirectionalLight(0xffdca0, 3.1);
+sun.position.copy(sunDir).multiplyScalar(130);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 20;
+sun.shadow.camera.far = 300;
+sun.shadow.bias = -0.0006;
+Object.assign(sun.shadow.camera, { left: -80, right: 80, top: 80, bottom: -80 });
+sun.shadow.camera.updateProjectionMatrix();
+scene.add(sun);
+scene.add(new THREE.HemisphereLight(0xffdcae, 0x5d7a3a, 0.95));
+
+const disc = new THREE.Mesh(
+  new THREE.CircleGeometry(22, 32),
+  new THREE.MeshBasicMaterial({ color: 0xfff6dc, fog: false, depthWrite: false })
+);
+disc.position.copy(sunDir).multiplyScalar(400);
+disc.lookAt(0, 0, 0);
+scene.add(disc);
+
+// --- ground ---------------------------------------------------------------
+// Reaches far past where the player can walk, so with the fog gone the edge of
+// the plane never shows up as a straight cut along the horizon.
+const groundGeo = new THREE.PlaneGeometry(WORLD * 5, WORLD * 5, 420, 420);
+{
+  const p = groundGeo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = -p.getY(i);
+    // ponytail: hill plus a cheap ripple. Swap for real noise if the terrain grows.
+    p.setZ(i, heightAt(x, z) + Math.sin(x * 0.09) * Math.cos(z * 0.11) * 0.5);
+  }
+  groundGeo.computeVertexNormals();
+}
+const ground = new THREE.Mesh(groundGeo, new THREE.MeshStandardMaterial({
+  map: grassTex, bumpMap: grassTex, bumpScale: 0.4, color: 0xc2cd7e, roughness: 1
+}));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// --- path -----------------------------------------------------------------
+const curve = new THREE.CatmullRomCurve3(
+  Array.from({ length: 12 }, (_, i) => {
+    const a = (i / 12) * Math.PI * 2;
+    const r = 26 + Math.sin(a * 3) * 11 + Math.cos(a * 2) * 6;
+    return new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r);
+  }), true, 'catmullrom', 0.5
+);
+const SAMPLES = 600;
+const pathPts = curve.getSpacedPoints(SAMPLES);
+
+{
+  const pos = [], uv = [], idx = [];
+  const up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3();
+  pathPts.forEach((p, i) => {
+    const t = curve.getTangent(i / SAMPLES);
+    side.crossVectors(t, up).normalize().multiplyScalar(PATH_HALF_WIDTH);
+    const ax = p.x - side.x, az = p.z - side.z, bx = p.x + side.x, bz = p.z + side.z;
+    pos.push(ax, heightAt(ax, az) + 0.06, az, bx, heightAt(bx, bz) + 0.06, bz);
+    uv.push(0, i * 0.12, 1, i * 0.12);
+    if (i < SAMPLES) {
+      const a = i * 2;
+      idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  const path = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
+    map: gravelTex, bumpMap: gravelTex, bumpScale: 0.5, roughness: 1
+  }));
+  path.receiveShadow = true;
+  scene.add(path);
+}
+
+const distToPath = (x, z) => {
+  let min = Infinity;
+  for (const p of pathPts) {
+    const d = (p.x - x) ** 2 + (p.z - z) ** 2;
+    if (d < min) min = d;
+  }
+  return Math.sqrt(min);
+};
+
+// --- tree -----------------------------------------------------------------
+// Recursive branching: cylinders merged into one geometry, tips become canopy blobs.
+const treeGroup = new THREE.Group();
+{
+  const branches = [], tips = [];
+  const yAxis = new THREE.Vector3(0, 1, 0);
+  const q = new THREE.Quaternion();
+
+  const grow = (origin, dir, len, rad, depth) => {
+    const end = origin.clone().addScaledVector(dir, len);
+    const g = new THREE.CylinderGeometry(rad * 0.72, rad, len, depth > 2 ? 10 : 6, 1, true);
+    g.translate(0, len / 2, 0);
+    q.setFromUnitVectors(yAxis, dir);
+    g.applyQuaternion(q);
+    g.translate(origin.x, origin.y, origin.z);
+    branches.push(g);
+
+    if (depth === 0) { tips.push(end); return; }
+    const kids = depth > 3 ? 3 : 2 + (Math.random() < 0.45 ? 1 : 0);
+    for (let i = 0; i < kids; i++) {
+      const a = (i / kids) * Math.PI * 2 + Math.random();
+      const spread = depth > 3 ? 0.55 : 0.75;
+      const nd = dir.clone()
+        .addScaledVector(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), spread * (0.6 + Math.random() * 0.7))
+        .addScaledVector(yAxis, -0.12 + Math.random() * 0.2)
+        .normalize();
+      grow(end, nd, len * (0.66 + Math.random() * 0.12), rad * 0.62, depth - 1);
+    }
+  };
+  grow(new THREE.Vector3(0, 0, 0), yAxis.clone(), 9, 2.7, 4);
+
+  const trunk = new THREE.Mesh(mergeGeometries(branches), new THREE.MeshStandardMaterial({
+    map: barkTex, bumpMap: barkTex, bumpScale: 0.6, roughness: 0.95, color: 0xa98a63
+  }));
+  trunk.castShadow = true;
+  trunk.receiveShadow = true;
+  treeGroup.add(trunk);
+
+  // canopy: irregular blobs on the tips plus a few large ones filling the crown
+  const blobs = [];
+  const hash = (x, y, z) => (Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453) % 1;
+  const blob = (p, r) => {
+    const g = new THREE.IcosahedronGeometry(r, 2);
+    const a = g.attributes.position;
+    for (let i = 0; i < a.count; i++) {
+      const x = a.getX(i), y = a.getY(i), z = a.getZ(i);
+      const n = 1 + Math.abs(hash(x, y, z)) * 0.34 - 0.17;
+      a.setXYZ(i, x * n, y * n * 0.86, z * n);
+    }
+    g.computeVertexNormals();
+    g.translate(p.x, p.y, p.z);
+    blobs.push(g);
+  };
+  for (const t of tips) blob(t, 3.4 + Math.random() * 1.8);
+  blob(new THREE.Vector3(0, 20, 0), 8.5);
+  blob(new THREE.Vector3(-6, 18.5, 4), 6.5);
+  blob(new THREE.Vector3(7, 19, -3), 6.5);
+
+  const canopy = new THREE.Mesh(mergeGeometries(blobs), new THREE.MeshStandardMaterial({
+    map: leafTex, bumpMap: leafTex, bumpScale: 0.5, roughness: 0.9, color: 0xa8dd7a
+  }));
+  canopy.castShadow = true;
+  canopy.receiveShadow = true;
+  treeGroup.add(canopy);
+}
+treeGroup.position.y = heightAt(0, 0);
+scene.add(treeGroup);
+
+// --- rose geometry --------------------------------------------------------
+// One bloom = three whorls of curled petals around a tight bud.
+const makePetalGeo = () => {
+  const g = new THREE.PlaneGeometry(1, 1.25, 5, 7);
+  const a = g.attributes.position;
+  for (let i = 0; i < a.count; i++) {
+    const x = a.getX(i), y = a.getY(i);
+    const v = (y + 0.625) / 1.25;                         // 0 at base, 1 at tip
+    const width = Math.sin(v * Math.PI * 0.92) * 0.95 + 0.08;
+    const nx = x * width;
+    a.setXYZ(i, nx, y, -(nx * nx) * 1.5 - v * v * 0.55);  // cup sideways and curl back
+  }
+  g.translate(0, 0.625, 0);                               // pivot at the petal base
+  g.computeVertexNormals();
+  return g;
+};
+
+const buildBloom = () => {
+  const base = makePetalGeo();
+  const parts = [];
+  const whorls = [[6, 0.062, 0.115, 1.15], [5, 0.040, 0.090, 0.80], [4, 0.020, 0.065, 0.40]];
+  for (const [n, radius, scale, pitch] of whorls) {
+    for (let i = 0; i < n; i++) {
+      const g = base.clone().scale(scale, scale, scale);
+      g.rotateX(pitch);
+      g.translate(0, 0, radius);
+      g.rotateY((i / n) * Math.PI * 2 + n * 0.7);
+      parts.push(g);
+    }
+  }
+  const bud = new THREE.ConeGeometry(0.028, 0.075, 6);
+  bud.translate(0, 0.035, 0);
+  parts.push(bud);
+  const sepal = new THREE.ConeGeometry(0.07, 0.06, 6);   // green calyx under the bloom
+  sepal.rotateX(Math.PI);
+  parts.push(sepal);
+  return mergeGeometries(parts);
+};
+
+const bloomGeo = buildBloom();
+const stemGeo = new THREE.CylinderGeometry(0.018, 0.03, 1, 5);
+stemGeo.translate(0, 0.5, 0);
+
+const leafGeo = (() => {                                  // pointed, slightly cupped leaf
+  const g = new THREE.PlaneGeometry(0.16, 0.3, 3, 4);
+  const a = g.attributes.position;
+  for (let i = 0; i < a.count; i++) {
+    const x = a.getX(i), y = a.getY(i);
+    const v = (y + 0.15) / 0.3;
+    a.setXYZ(i, x * Math.sin(v * Math.PI * 0.95), y, -Math.abs(x) * 0.35);
+  }
+  g.rotateX(-1.15);
+  g.translate(0, 0, 0.12);
+  g.computeVertexNormals();
+  return g;
+})();
+
+// --- rose instancing ------------------------------------------------------
+// Wind bend. The amplitude comes from height above the terrain, not from local
+// vertex y, so stem, leaf and bloom of one plant always displace by the same
+// amount at the same height and stay welded together.
+const sway = (mat) => {
+  mat.userData.time = { value: 0 };
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.time = mat.userData.time;
+    s.vertexShader = `uniform float time;
+      const float HILL_H = ${HILL_H.toFixed(1)};
+      const float HILL_R = ${HILL_R.toFixed(1)};
+    ` + s.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+       vec3 ip = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+       float groundY = HILL_H * exp(-dot(ip.xz, ip.xz) / (2.0 * HILL_R * HILL_R));
+       float scaleY = length(instanceMatrix[1].xyz);
+       float above = max(ip.y + transformed.y * scaleY - groundY, 0.0);
+       float ph = ip.x * 0.7 + ip.z * 0.5;
+       float gust = 0.75 + 0.25 * sin(time * 0.35 + ph * 0.15);
+       vec2 bend = vec2(sin(time * 1.5 + ph), cos(time * 1.1 + ph * 1.3));
+       float scaleXZ = max(length(instanceMatrix[0].xyz), 0.001);
+       transformed.xz += bend * (0.075 * gust * above * above / scaleXZ);`
+    );
+  };
+  return mat;
+};
+
+const stems = new THREE.InstancedMesh(stemGeo,
+  sway(new THREE.MeshStandardMaterial({ color: 0x2e6b21, roughness: 0.85 })), ROSE_COUNT);
+const blooms = new THREE.InstancedMesh(bloomGeo,
+  sway(new THREE.MeshStandardMaterial({
+    map: petalTex, roughness: 0.62, side: THREE.DoubleSide, vertexColors: false
+  })), ROSE_COUNT);
+const leaves = new THREE.InstancedMesh(leafGeo,
+  sway(new THREE.MeshStandardMaterial({
+    map: leafTex, color: 0x4f9c30, roughness: 0.8, side: THREE.DoubleSide
+  })), ROSE_COUNT);
+[stems, blooms, leaves].forEach((m) => { m.castShadow = true; scene.add(m); });
+
+const PALETTE = [0xd81f36, 0xe8455c, 0xff7a95, 0xf3c02a, 0xfff0e0, 0xb3122c, 0xff9ec4, 0xef5a2a];
+const m4 = new THREE.Matrix4();
+const quat = new THREE.Quaternion();
+const v3 = new THREE.Vector3();
+const scl = new THREE.Vector3();
+const color = new THREE.Color();
+
+let placed = 0, guard = 0;
+while (placed < ROSE_COUNT && guard++ < ROSE_COUNT * 30) {
+  const x = (Math.random() * 2 - 1) * WORLD * 0.78;
+  const z = (Math.random() * 2 - 1) * WORLD * 0.78;
+  if (Math.hypot(x, z) < 9) continue;
+  if (distToPath(x, z) < PATH_HALF_WIDTH + 0.35) continue;
+
+  const y = heightAt(x, z);
+  const h = 0.55 + Math.random() * 0.8;
+  const yaw = Math.random() * Math.PI * 2;
+  const tilt = (Math.random() - 0.5) * 0.35;
+  quat.setFromEuler(new THREE.Euler(tilt, yaw, tilt * 0.5));
+
+  m4.compose(v3.set(x, y, z), quat, scl.set(1, h, 1));
+  stems.setMatrixAt(placed, m4);
+
+  // The stem is tilted, so its top is not straight above its base. Follow the
+  // stem axis to find where the bloom and the leaf actually sit on it.
+  const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(quat);
+
+  const bs = 0.85 + Math.random() * 0.6;
+  m4.compose(v3.set(x, y, z).addScaledVector(axis, h), quat, scl.set(bs, bs, bs));
+  blooms.setMatrixAt(placed, m4);
+  blooms.setColorAt(placed, color.setHex(PALETTE[placed % PALETTE.length]));
+
+  // same yaw as the stem so the leaf bends with it instead of drifting off
+  m4.compose(v3.set(x, y, z).addScaledVector(axis, h * 0.5), quat, scl.set(1, 1, 1));
+  leaves.setMatrixAt(placed, m4);
+  placed++;
+}
+[stems, blooms, leaves].forEach((m) => { m.count = placed; m.instanceMatrix.needsUpdate = true; });
+blooms.instanceColor.needsUpdate = true;
+
+// --- drifting petals ------------------------------------------------------
+// Real petal shapes that tumble as they fall, recycled inside a box that
+// follows the player so the air always looks full without simulating the map.
+const FALL_COUNT = 500, FALL_SPAN = 46, FALL_TOP = 22;
+const fallGeo = makePetalGeo().scale(0.09, 0.09, 0.09).translate(0, -0.056, 0); // spin about its middle
+const petals = new THREE.InstancedMesh(fallGeo, new THREE.MeshStandardMaterial({
+  map: petalTex, roughness: 0.55, side: THREE.DoubleSide
+}), FALL_COUNT);
+petals.frustumCulled = false;
+scene.add(petals);
+
+const fall = Array.from({ length: FALL_COUNT }, () => ({
+  x: (Math.random() * 2 - 1) * FALL_SPAN,
+  y: Math.random() * FALL_TOP,
+  z: (Math.random() * 2 - 1) * FALL_SPAN,
+  speed: 0.5 + Math.random() * 0.9,
+  spin: 0.6 + Math.random() * 2.2,
+  phase: Math.random() * Math.PI * 2,
+  size: 0.7 + Math.random() * 0.8
+}));
+fall.forEach((_, i) => petals.setColorAt(i, color.setHex(PALETTE[i % PALETTE.length])));
+petals.instanceColor.needsUpdate = true;
+const euler = new THREE.Euler();
+
+// --- light shafts ---------------------------------------------------------
+// Fake god rays: additive cones aimed along the sun, fading out at the ground.
+// Cheap, and reads the same as volumetric light at this distance.
+const shafts = new THREE.Group();
+{
+  const shaftTex = paint(64, (g, s) => {
+    const grd = g.createLinearGradient(0, 0, 0, s);
+    grd.addColorStop(0, 'rgba(255,240,200,0.85)');
+    grd.addColorStop(0.6, 'rgba(255,235,190,0.25)');
+    grd.addColorStop(1, 'rgba(255,230,180,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, s, s);
+  });
+  const mat = new THREE.MeshBasicMaterial({
+    map: shaftTex, transparent: true, opacity: 0.09, depthWrite: false,
+    blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false
+  });
+  // Steeply downward, not along the low sun: aiming these at sunDir lays them
+  // almost horizontal across the whole garden and the additive blend whites out
+  // the frame. They read as beams only when they come down through the canopy.
+  const beamDir = sunDir.clone().setY(2.2).normalize();
+  const axis = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), beamDir);
+  scene.add(shafts);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + 0.6;
+    const r = 9 + Math.random() * 7;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 2.4, 22, 7, 1, true), mat);
+    shaft.quaternion.copy(axis);
+    shaft.position.set(x, heightAt(x, z) + 11, z);
+    shaft.renderOrder = 2;
+    shafts.add(shaft);
+  }
+}
+
+// --- dust motes -----------------------------------------------------------
+// Specks catching the low sun. They stay near the player and never land.
+const MOTE_COUNT = 700, MOTE_SPAN = 26;
+const motePos = new Float32Array(MOTE_COUNT * 3);
+for (let i = 0; i < MOTE_COUNT * 3; i++) motePos[i] = (Math.random() * 2 - 1) * MOTE_SPAN;
+const moteGeo = new THREE.BufferGeometry();
+moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+const motes = new THREE.Points(moteGeo, new THREE.PointsMaterial({
+  color: 0xffeec4, size: 0.07, transparent: true, opacity: 0.3,
+  depthWrite: false, blending: THREE.AdditiveBlending, fog: false
+}));
+motes.frustumCulled = false;
+scene.add(motes);
+
+// --- post-processing ------------------------------------------------------
+// Bloom for the sun bleed, then a warm grade with a vignette.
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+// Threshold high enough that only the sun disc blooms. Lower, and the sky
+// itself passes the cutoff and the whole frame turns to milk.
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.25, 0.5, 0.85);
+composer.addPass(bloomPass);
+composer.addPass(new ShaderPass({
+  uniforms: {
+    tDiffuse: { value: null },
+    warm: { value: new THREE.Color(1.06, 1.0, 0.9) }
+  },
+  vertexShader: `varying vec2 vUv;
+    void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec3 warm; varying vec2 vUv;
+    void main(){
+      vec3 c = texture2D(tDiffuse, vUv).rgb * warm;
+      c = pow(c, vec3(0.96));                              // lift the shadows slightly
+      float v = distance(vUv, vec2(0.5)) * 1.32;
+      c *= 1.0 - v * v * 0.42;                             // vignette
+      gl_FragColor = vec4(c, 1.0);
+    }`
+}));
+composer.addPass(new OutputPass());
+
+// --- first-person controls ------------------------------------------------
+const controls = new PointerLockControls(camera, renderer.domElement);
+scene.add(controls.object);
+const start = pathPts[0];
+controls.object.position.set(start.x, heightAt(start.x, start.z) + 1.65, start.z);
+camera.lookAt(0, HILL_H + 18, 0);
+
+const hud = document.getElementById('hud');
+const ambience = document.getElementById('ambience');
+ambience.volume = 0.45;
+
+hud.addEventListener('click', () => {
+  // Pointer lock does not exist on phones and tablets, so hide the overlay
+  // ourselves there and let the on-screen joystick take over.
+  if ('ontouchstart' in window || navigator.maxTouchPoints > 0) hud.classList.add('hidden');
+  else controls.lock();
+  // Keeps playing across pointer unlocks; only M stops it.
+  ambience.play().catch(() => {});
+});
+controls.addEventListener('lock', () => hud.classList.add('hidden'));
+controls.addEventListener('unlock', () => hud.classList.remove('hidden'));
+
+const keys = new Set();
+addEventListener('keydown', (e) => {
+  if (e.code === 'KeyM') ambience.muted = !ambience.muted;
+  if (e.code === 'KeyB') breathing.toggle();
+  if (e.code === 'KeyR') pmr.toggle();
+  if (e.code === 'KeyC') calm.toggle();
+  // Isolation switches for the atmosphere layers. Turning them off one at a
+  // time is the only reliable way to see which one is washing out the frame.
+  if (e.code === 'Digit1') scene.fog = scene.fog ? null : sceneFog;
+  if (e.code === 'Digit2') bloomPass.enabled = !bloomPass.enabled;
+  if (e.code === 'Digit3') shafts.visible = !shafts.visible;
+  if (e.code === 'Digit4') motes.visible = !motes.visible;
+  if (e.code === 'Digit5') sky.visible = !sky.visible;
+  keys.add(e.code);
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+const held = (...codes) => codes.some((c) => keys.has(c));
+
+// --- guided breathing and progressive relaxation --------------------------
+// Ported from the terapia-vr project: a disc floating in front of the eyes
+// that expands and contracts to pace the exercise, with the phase named below.
+const makeDisc = (hex, radius, y) => {
+  const g = new THREE.Group();
+  g.position.set(0, y, -1.2);
+  g.visible = false;
+  const disc = new THREE.Mesh(
+    new THREE.CircleGeometry(radius, 48),
+    new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.25, depthTest: false })
+  );
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(radius, radius * 1.07, 48),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthTest: false })
+  );
+  disc.renderOrder = ring.renderOrder = 999;
+  g.add(disc, ring);
+  camera.add(g);
+  return { group: g, disc };
+};
+
+const label = (el, text) => {
+  el.textContent = text;
+  el.classList.toggle('on', text !== '');
+};
+const breathEl = document.getElementById('coach-breath');
+const pmrEl = document.getElementById('coach-pmr');
+
+// Diaphragmatic 4-4-6.
+const BREATH = [['Inhala', 4], ['Sostén', 4], ['Exhala', 6]];
+const breathing = {
+  ui: makeDisc(0x66c2ff, 0.18, -0.08),
+  active: false, phase: 0, t: 0, cycles: 0,
+  toggle() {
+    this.active = !this.active;
+    this.ui.group.visible = this.active;
+    if (this.active) { this.phase = 0; this.t = 0; this.cycles = 0; this.draw(); }
+    else label(breathEl, '');
+  },
+  update(dt) {
+    if (!this.active) return;
+    this.t += dt;
+    const [name, dur] = BREATH[this.phase];
+    if (this.t >= dur) {
+      this.t = 0;
+      this.phase = (this.phase + 1) % BREATH.length;
+      if (this.phase === 0) this.cycles++;
+      this.draw();
+      return;
+    }
+    const p = this.t / dur;
+    const s = name === 'Inhala' ? 0.45 + 0.55 * p : name === 'Exhala' ? 1 - 0.55 * p : 1;
+    this.ui.disc.scale.setScalar(s);
+  },
+  draw() {
+    const [name, dur] = BREATH[this.phase];
+    label(breathEl, `${name} ${dur}s  ·  ciclo ${this.cycles + 1}`);
+  }
+};
+
+// Progressive muscle relaxation, Bernstein and Borkovec seven-group abbreviation
+// of the Jacobson protocol. The order is fixed clinically: dominant limb first,
+// then head down through the trunk, legs last. 5s tense / 10s release.
+const GROUPS = [
+  ['Brazo derecho — cierra el puño y flexiona el bíceps', 'Suelta el brazo derecho'],
+  ['Brazo izquierdo — cierra el puño y flexiona el bíceps', 'Suelta el brazo izquierdo'],
+  ['Cara — frunce la frente, cierra los ojos y aprieta la mandíbula', 'Suelta la cara'],
+  ['Cuello — lleva la barbilla hacia el pecho sin tocarlo', 'Suelta el cuello'],
+  ['Tronco — junta los omóplatos y tensa el abdomen', 'Suelta el tronco'],
+  ['Pierna derecha — estírala y apunta el pie hacia ti', 'Suelta la pierna derecha'],
+  ['Pierna izquierda — estírala y apunta el pie hacia ti', 'Suelta la pierna izquierda'],
+];
+const TENSE_S = 5, RELEASE_S = 10;
+const WARM = new THREE.Color(0xffa64d), HOT = new THREE.Color(0xff5544), COOL = new THREE.Color(0x66bbff);
+const pmr = {
+  ui: makeDisc(0xffa64d, 0.14, -0.34),
+  active: false, step: 0, isRelease: false, t: 0, completed: 0,
+  toggle() {
+    this.active = !this.active;
+    this.ui.group.visible = this.active;
+    if (this.active) {
+      this.step = 0; this.isRelease = false; this.t = 0; this.completed = 0;
+      this.draw();
+    } else label(pmrEl, '');
+  },
+  update(dt) {
+    if (!this.active) return;
+    this.t += dt;
+    const dur = this.isRelease ? RELEASE_S : TENSE_S;
+    if (this.t >= dur) {
+      this.t = 0;
+      if (this.isRelease && ++this.step >= GROUPS.length) { this.step = 0; this.completed++; }
+      this.isRelease = !this.isRelease;
+      this.draw();
+      return;
+    }
+    const p = this.t / dur;
+    // tense: shrink and warm to red. release: expand and cool to blue.
+    this.ui.disc.scale.setScalar(this.isRelease ? 0.65 + 0.35 * p : 1 - 0.35 * p);
+    this.ui.disc.material.color.lerpColors(...(this.isRelease ? [HOT, COOL] : [WARM, HOT]), p);
+  },
+  draw() {
+    const dur = this.isRelease ? RELEASE_S : TENSE_S;
+    const cycle = this.completed > 0 ? `  ·  ciclo ${this.completed + 1}` : '';
+    label(pmrEl, `${GROUPS[this.step][this.isRelease ? 1 : 0]} ${dur}s${cycle}`);
+  }
+};
+
+// Acute anger: paced breathing with a prolonged exhale, then 5-4-3-2-1 sensory
+// grounding. The long exhale is the part that lowers arousal — an exhale twice
+// the inhale, not a deeper breath. The grounding pulls attention outward, which
+// is what breaks the rumination loop that keeps anger running. Both are common
+// anger de-escalation practice, not a replacement for treatment.
+const CALM = [
+  ['La ira ya está aquí. No hay que apagarla, solo bajarle el volumen.', 7, null],
+  ['Inhala por la nariz, sin forzar', 4, 'in'],
+  ['Exhala largo por la boca, el doble de lento', 8, 'out'],
+  ['Inhala por la nariz', 4, 'in'],
+  ['Exhala más largo que la inhalación', 8, 'out'],
+  ['Inhala por la nariz', 4, 'in'],
+  ['Exhala hasta vaciarte del todo', 8, 'out'],
+  ['Ahora mira alrededor. Nombra 5 cosas que puedas ver', 16, null],
+  ['4 cosas que puedas oír', 13, null],
+  ['3 cosas que puedas tocar', 11, null],
+  ['2 cosas que puedas oler', 9, null],
+  ['1 cosa de este momento que agradezcas', 9, null],
+  ['Camina despacio. La ira baja sola cuando deja de alimentarse.', 11, null],
+];
+const calmEl = document.getElementById('coach-calm');
+const calm = {
+  ui: makeDisc(0x7fd6a8, 0.2, -0.08),
+  active: false, step: 0, t: 0,
+  toggle() {
+    this.active = !this.active;
+    this.ui.group.visible = this.active;
+    if (this.active) {
+      // one pacing disc at a time, or the two rhythms fight each other
+      if (breathing.active) breathing.toggle();
+      this.step = 0; this.t = 0;
+      label(calmEl, CALM[0][0]);
+    } else label(calmEl, '');
+  },
+  update(dt) {
+    if (!this.active) return;
+    this.t += dt;
+    const [, dur, mode] = CALM[this.step];
+    if (this.t >= dur) {
+      this.t = 0;
+      if (++this.step >= CALM.length) { this.toggle(); return; }
+      label(calmEl, CALM[this.step][0]);
+      return;
+    }
+    const p = this.t / dur;
+    this.ui.disc.scale.setScalar(mode === 'in' ? 0.45 + 0.55 * p : mode === 'out' ? 1 - 0.55 * p : 0.72);
+  }
+};
+
+// --- touch and gamepad ----------------------------------------------------
+// Both feed the same pad object the movement code reads, so keyboard, thumb
+// and stick never fight each other for control.
+const pad = { fwd: 0, strafe: 0, run: false, active: false };
+const LOOK_LIMIT = Math.PI / 2 - 0.05;
+camera.rotation.order = 'YXZ';
+const turn = (dx, dy) => {
+  camera.rotation.y -= dx;
+  camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x - dy, -LOOK_LIMIT, LOOK_LIMIT);
+};
+
+const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+if (isTouch) {
+  const JOY_R = 55, DEAD = 8, LOOK_SPEED = 0.0042;
+  const style = (el, css) => (Object.assign(el.style, css), document.body.appendChild(el), el);
+  const base = style(document.createElement('div'), {
+    position: 'fixed', bottom: '40px', left: '40px', width: '110px', height: '110px',
+    background: 'radial-gradient(circle,rgba(255,255,255,.14),rgba(255,255,255,.04) 70%)',
+    border: '2px solid rgba(255,255,255,.28)', borderRadius: '50%', zIndex: 5, pointerEvents: 'none'
+  });
+  const thumb = style(document.createElement('div'), {
+    position: 'fixed', width: '54px', height: '54px', borderRadius: '50%', zIndex: 5,
+    background: 'radial-gradient(circle at 40% 35%,rgba(255,255,255,.6),rgba(180,195,230,.3))',
+    boxShadow: '0 2px 12px rgba(0,0,0,.4)', opacity: 0, pointerEvents: 'none', transition: 'opacity .15s'
+  });
+
+  // No keyboard on a tablet, so the three exercises need on-screen buttons.
+  const bar = style(document.createElement('div'), {
+    position: 'fixed', top: '16px', right: '16px', zIndex: 6, display: 'flex', gap: '8px'
+  });
+  for (const [text, fn] of [['Respirar', () => breathing.toggle()],
+                            ['Relajar', () => pmr.toggle()],
+                            ['Calmar la ira', () => calm.toggle()]]) {
+    const b = document.createElement('button');
+    b.textContent = text;
+    Object.assign(b.style, {
+      font: 'inherit', fontSize: '.9rem', color: '#fff', padding: '.5rem .9rem',
+      background: 'rgba(0,0,0,.42)', border: '1px solid rgba(255,255,255,.3)',
+      borderRadius: '2rem', touchAction: 'manipulation'
+    });
+    b.addEventListener('click', fn);
+    bar.appendChild(b);
+  }
+
+  // Touch ids can legitimately be 0 on Android, so always compare with null.
+  let moveId = null, lookId = null, lookPrev = null, cx = 0, cy = 0;
+  const recenter = () => {
+    const r = base.getBoundingClientRect();
+    cx = r.left + r.width / 2;
+    cy = r.top + r.height / 2;
+    thumb.style.left = `${cx - 27}px`;
+    thumb.style.top = `${cy - 27}px`;
+  };
+  addEventListener('resize', recenter);
+  recenter();
+
+  const drag = (x, y) => {
+    const dx = x - cx, dy = y - cy, dist = Math.hypot(dx, dy);
+    if (dist < DEAD) { pad.fwd = pad.strafe = 0; recenter(); return; }
+    const a = Math.atan2(dy, dx), r = Math.min(dist, JOY_R);
+    pad.strafe = Math.cos(a) * (r / JOY_R);
+    pad.fwd = -Math.sin(a) * (r / JOY_R);
+    pad.run = r / JOY_R > 0.85;
+    thumb.style.left = `${cx + Math.cos(a) * r - 27}px`;
+    thumb.style.top = `${cy + Math.sin(a) * r - 27}px`;
+    thumb.style.opacity = 1;
+  };
+
+  addEventListener('touchstart', (e) => {
+    if (!hud.classList.contains('hidden')) return;
+    if (e.target.closest('button')) return;      // let the exercise buttons work
+    e.preventDefault();
+    pad.active = true;
+    for (const t of e.changedTouches) {
+      if (t.clientX < innerWidth / 2) { moveId = t.identifier; drag(t.clientX, t.clientY); }
+      else { lookId = t.identifier; lookPrev = { x: t.clientX, y: t.clientY }; }
+    }
+  }, { passive: false });
+
+  addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+      if (t.identifier === moveId) drag(t.clientX, t.clientY);
+      if (t.identifier === lookId && lookPrev) {
+        turn((t.clientX - lookPrev.x) * LOOK_SPEED, (t.clientY - lookPrev.y) * LOOK_SPEED);
+        lookPrev = { x: t.clientX, y: t.clientY };
+      }
+    }
+  }, { passive: false });
+
+  const endTouch = (e) => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === moveId) {
+        moveId = null;
+        pad.fwd = pad.strafe = 0;
+        pad.run = false;
+        thumb.style.opacity = 0;
+        recenter();
+      }
+      if (t.identifier === lookId) { lookId = null; lookPrev = null; }
+    }
+  };
+  addEventListener('touchend', endTouch);
+  addEventListener('touchcancel', endTouch);
+}
+
+// Standard gamepad mapping. Fight sticks may differ; sticks and D-pad both work.
+const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, L3: 10, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+const padPrev = {};
+const gamepad = (dt) => {
+  const pads = [...(navigator.getGamepads?.() || [])].filter(Boolean);
+  if (!pads.length) return false;
+
+  const edge = (p, i) => {
+    const prev = (padPrev[p.index] ??= []);
+    const now = !!p.buttons[i]?.pressed;
+    const fired = now && !prev[i];
+    prev[i] = now;
+    return fired;
+  };
+
+  let lx = 0, ly = 0, rx = 0, ry = 0, run = false, moved = false;
+  for (const p of pads) {
+    const ax = (i) => p.axes[i] || 0;
+    if (Math.abs(ax(0)) > Math.abs(lx)) lx = ax(0);
+    if (Math.abs(ax(1)) > Math.abs(ly)) ly = ax(1);
+    if (Math.abs(ax(2)) > Math.abs(rx)) rx = ax(2);
+    if (Math.abs(ax(3)) > Math.abs(ry)) ry = ax(3);
+    run ||= !!p.buttons[BTN.L3]?.pressed;
+    if (p.buttons[BTN.RIGHT]?.pressed) lx = 1;
+    if (p.buttons[BTN.LEFT]?.pressed) lx = -1;
+    if (p.buttons[BTN.UP]?.pressed) ly = -1;
+    if (p.buttons[BTN.DOWN]?.pressed) ly = 1;
+    if (edge(p, BTN.X)) breathing.toggle();
+    if (edge(p, BTN.Y)) pmr.toggle();
+    if (edge(p, BTN.LB)) calm.toggle();
+    if (edge(p, BTN.A)) ambience.play().catch(() => {});
+    if (edge(p, BTN.B)) ambience.muted = !ambience.muted;
+  }
+
+  const DEAD = 0.25, LOOK = 2.2;
+  if (Math.abs(lx) > DEAD) { pad.strafe = lx; moved = true; }
+  if (Math.abs(ly) > DEAD) { pad.fwd = -ly; moved = true; }
+  if (moved) { pad.run = run; pad.active = true; }
+  else if (!isTouch || (pad.fwd === 0 && pad.strafe === 0)) { pad.fwd = pad.strafe = 0; }
+  if (Math.abs(rx) > DEAD || Math.abs(ry) > DEAD) {
+    turn((Math.abs(rx) > DEAD ? rx : 0) * LOOK * dt, (Math.abs(ry) > DEAD ? ry : 0) * LOOK * dt);
+    moved = true;
+  }
+  return moved;
+};
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  composer.setSize(innerWidth, innerHeight);
+});
+
+// --- loop -----------------------------------------------------------------
+const clock = new THREE.Clock();
+let bob = 0;
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  const t = clock.elapsedTime;
+  for (const m of [stems.material, blooms.material, leaves.material]) m.userData.time.value = t;
+
+  const padMoved = gamepad(dt);
+  breathing.update(dt);
+  pmr.update(dt);
+  calm.update(dt);
+
+  if (controls.isLocked || pad.active || padMoved) {
+    const running = held('ShiftLeft', 'ShiftRight') || pad.run;
+    const speed = (running ? 11 : 5) * dt;
+    const fwd = (held('KeyW', 'ArrowUp') ? 1 : 0) - (held('KeyS', 'ArrowDown') ? 1 : 0) + pad.fwd;
+    const strafe = (held('KeyD', 'ArrowRight') ? 1 : 0) - (held('KeyA', 'ArrowLeft') ? 1 : 0) + pad.strafe;
+    if (fwd) controls.moveForward(THREE.MathUtils.clamp(fwd, -1, 1) * speed);
+    if (strafe) controls.moveRight(THREE.MathUtils.clamp(strafe, -1, 1) * speed);
+
+    const p = controls.object.position;
+    const limit = WORLD * 0.8;
+    p.x = THREE.MathUtils.clamp(p.x, -limit, limit);
+    p.z = THREE.MathUtils.clamp(p.z, -limit, limit);
+    const d = Math.hypot(p.x, p.z);
+    if (d < 4.5) { p.x *= 4.5 / d; p.z *= 4.5 / d; }
+    if (fwd || strafe) bob += dt * (running ? 13 : 8);
+    p.y = heightAt(p.x, p.z) + 1.65 + Math.sin(bob) * 0.055;
+  }
+
+  sky.position.copy(camera.position);
+
+  const cx = camera.position.x, cz = camera.position.z;
+  for (let i = 0; i < FALL_COUNT; i++) {
+    const f = fall[i];
+    f.y -= f.speed * dt;
+    f.x += Math.sin(t * 0.7 + f.phase) * 0.9 * dt;        // flutter sideways
+    f.z += Math.cos(t * 0.5 + f.phase * 1.7) * 0.9 * dt;
+    if (f.y < -1) {                                        // recycle above the player
+      f.y = FALL_TOP;
+      f.x = cx + (Math.random() * 2 - 1) * FALL_SPAN;
+      f.z = cz + (Math.random() * 2 - 1) * FALL_SPAN;
+    }
+    if (Math.abs(f.x - cx) > FALL_SPAN) f.x -= Math.sign(f.x - cx) * FALL_SPAN * 2;
+    if (Math.abs(f.z - cz) > FALL_SPAN) f.z -= Math.sign(f.z - cz) * FALL_SPAN * 2;
+
+    euler.set(t * f.spin + f.phase, t * f.spin * 0.7, Math.sin(t * f.spin) * 1.2);
+    quat.setFromEuler(euler);
+    m4.compose(
+      v3.set(f.x, heightAt(f.x, f.z) + f.y, f.z),
+      quat,
+      scl.setScalar(f.size)
+    );
+    petals.setMatrixAt(i, m4);
+  }
+  petals.instanceMatrix.needsUpdate = true;
+
+  motes.position.set(cx, heightAt(cx, cz) + 6, cz);
+  motes.rotation.y = t * 0.02;
+
+  composer.render();
+});
+</script>
+</body>
+</html>
