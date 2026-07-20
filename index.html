@@ -854,28 +854,58 @@ const calm = {
 // On-screen access to the three exercises. Always built, not just on touch
 // devices: a phone that reports no touch support would otherwise have no way
 // to reach them at all, since there is no keyboard.
+// --- quality preset -------------------------------------------------------
+// Phones default to the light preset: they are the ones that struggle, and a
+// first impression at 8fps is worse than one without shadows.
+let lowSpec = isTouch;
+const applyQuality = () => {
+  renderer.setPixelRatio(lowSpec ? 1 : Math.min(devicePixelRatio, 2));
+  composer.setSize(innerWidth, innerHeight);
+  renderer.shadowMap.enabled = !lowSpec;
+  bloomPass.enabled = !lowSpec;      // bloom costs several downsample passes
+  shafts.visible = !lowSpec;
+  motes.visible = !lowSpec;
+
+  // Instances are placed in random order, so trimming the count just thins the
+  // field out evenly. No geometry is rebuilt.
+  const roses = lowSpec ? Math.min(2200, placed) : placed;
+  for (const m of [stems, blooms, leaves]) m.count = roses;
+  petals.count = lowSpec ? 120 : FALL_COUNT;
+
+  // Turning the shadow map on or off changes the shaders, so every material
+  // that takes part has to be recompiled.
+  scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
+};
+
 {
   const bar = document.createElement('div');
   Object.assign(bar.style, {
     position: 'fixed', top: '14px', right: '14px', zIndex: 6,
     display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: '90vw'
   });
+  const quality = ['Rendimiento', (b) => {
+    lowSpec = !lowSpec;
+    applyQuality();
+    b.textContent = lowSpec ? 'Calidad' : 'Rendimiento';
+  }];
   for (const [text, fn] of [['Respirar', () => breathing.toggle()],
                             ['Relajar', () => pmr.toggle()],
-                            ['Calmar la ira', () => calm.toggle()]]) {
+                            ['Calmar la ira', () => calm.toggle()],
+                            quality]) {
     const b = document.createElement('button');
-    b.textContent = text;
+    b.textContent = lowSpec && text === 'Rendimiento' ? 'Calidad' : text;
     Object.assign(b.style, {
       font: 'inherit', fontSize: '.9rem', color: '#fff', padding: '.6rem 1rem',
       background: 'rgba(0,0,0,.45)', border: '1px solid rgba(255,255,255,.35)',
       borderRadius: '2rem', touchAction: 'manipulation', cursor: 'pointer'
     });
     // pointerup fires for both mouse and finger, and beats the 300ms tap delay
-    b.addEventListener('pointerup', (e) => { e.stopPropagation(); fn(); });
+    b.addEventListener('pointerup', (e) => { e.stopPropagation(); fn(b); });
     bar.appendChild(b);
   }
   document.body.appendChild(bar);
 }
+applyQuality();
 
 // --- touch and gamepad ----------------------------------------------------
 // Both feed the same pad object the movement code reads, so keyboard, thumb
@@ -1053,7 +1083,7 @@ renderer.setAnimationLoop(() => {
   sky.position.copy(camera.position);
 
   const cx = camera.position.x, cz = camera.position.z;
-  for (let i = 0; i < FALL_COUNT; i++) {
+  for (let i = 0; i < petals.count; i++) {   // count drops in the light preset
     const f = fall[i];
     f.y -= f.speed * dt;
     f.x += Math.sin(t * 0.7 + f.phase) * 0.9 * dt;        // flutter sideways
