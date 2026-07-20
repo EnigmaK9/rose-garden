@@ -74,17 +74,28 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
+// Decided before anything is built. Trimming counts after the fact still pays
+// the full cost of allocating them, which is what a phone runs out of.
+const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+
 const WORLD = 160;
-const ROSE_COUNT = 7500;
+const ROSE_COUNT = isTouch ? 2200 : 7500;
+const GROUND_SEGMENTS = isTouch ? 160 : 420;
+const FALL_COUNT = isTouch ? 120 : 500;
 const PATH_HALF_WIDTH = 2.4;
 const HILL_H = 15, HILL_R = 46;
 const heightAt = (x, z) => HILL_H * Math.exp(-(x * x + z * z) / (2 * HILL_R * HILL_R));
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({ antialias: !isTouch, powerPreference: 'high-performance' });
+renderer.setPixelRatio(isTouch ? 1 : Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = !isTouch;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// A lost context on a phone leaves a blank canvas and no error, so say so.
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  dispatchEvent(new ErrorEvent('error', { message: 'WebGL se quedo sin contexto (memoria de video). Recarga la pagina.' }));
+});
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.95;
 document.body.appendChild(renderer.domElement);
@@ -238,7 +249,7 @@ scene.add(sky);
 const sun = new THREE.DirectionalLight(0xffdca0, 3.1);
 sun.position.copy(sunDir).multiplyScalar(130);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(isTouch ? 1024 : 2048, isTouch ? 1024 : 2048);
 sun.shadow.camera.near = 20;
 sun.shadow.camera.far = 300;
 sun.shadow.bias = -0.0006;
@@ -258,7 +269,7 @@ scene.add(disc);
 // --- ground ---------------------------------------------------------------
 // Reaches far past where the player can walk, so with the fog gone the edge of
 // the plane never shows up as a straight cut along the horizon.
-const groundGeo = new THREE.PlaneGeometry(WORLD * 5, WORLD * 5, 420, 420);
+const groundGeo = new THREE.PlaneGeometry(WORLD * 5, WORLD * 5, GROUND_SEGMENTS, GROUND_SEGMENTS);
 {
   const p = groundGeo.attributes.position;
   for (let i = 0; i < p.count; i++) {
@@ -570,7 +581,7 @@ blooms.instanceColor.needsUpdate = true;
 // --- drifting petals ------------------------------------------------------
 // Real petal shapes that tumble as they fall, recycled inside a box that
 // follows the player so the air always looks full without simulating the map.
-const FALL_COUNT = 500, FALL_SPAN = 46, FALL_TOP = 22;
+const FALL_SPAN = 46, FALL_TOP = 22;
 const fallGeo = makePetalGeo().scale(0.09, 0.09, 0.09).translate(0, -0.056, 0); // spin about its middle
 const petals = new THREE.InstancedMesh(fallGeo, new THREE.MeshStandardMaterial({
   map: petalTex, roughness: 0.55, side: THREE.DoubleSide
@@ -671,7 +682,10 @@ const controls = new PointerLockControls(camera, renderer.domElement);
 scene.add(controls.object);
 const start = pathPts[0];
 controls.object.position.set(start.x, heightAt(start.x, start.z) + 1.65, start.z);
-camera.lookAt(0, HILL_H + 18, 0);
+// YXZ before the lookAt, because the touch and gamepad turning below drive
+// camera.rotation.y and .x directly and need the euler already in that order.
+camera.rotation.order = 'YXZ';
+camera.lookAt(0, heightAt(0, 0) + 12, 0);   // face the tree on the hill
 
 const hud = document.getElementById('hud');
 const ambience = document.getElementById('ambience');
@@ -867,10 +881,6 @@ const calm = {
 // devices: a phone that reports no touch support would otherwise have no way
 // to reach them at all, since there is no keyboard.
 // --- quality preset -------------------------------------------------------
-// Declared here, above every use: the touch check has to exist before the
-// quality preset reads it, or the module dies in the temporal dead zone.
-const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-
 // Phones default to the light preset: they are the ones that struggle, and a
 // first impression at 8fps is worse than one without shadows.
 let lowSpec = isTouch;
@@ -928,7 +938,6 @@ applyQuality();
 // and stick never fight each other for control.
 const pad = { fwd: 0, strafe: 0, run: false, active: false };
 const LOOK_LIMIT = Math.PI / 2 - 0.05;
-camera.rotation.order = 'YXZ';
 const turn = (dx, dy) => {
   camera.rotation.y -= dx;
   camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x - dy, -LOOK_LIMIT, LOOK_LIMIT);
@@ -1125,7 +1134,10 @@ renderer.setAnimationLoop(() => {
   motes.position.set(cx, heightAt(cx, cz) + 6, cz);
   motes.rotation.y = t * 0.02;
 
-  composer.render();
+  // Straight to the screen on the light preset: the composer allocates several
+  // full-resolution render targets, which is exactly what phones run out of.
+  if (lowSpec) renderer.render(scene, camera);
+  else composer.render();
 });
 </script>
 </body>
