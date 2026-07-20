@@ -374,6 +374,47 @@ const treeGroup = new THREE.Group();
   canopy.receiveShadow = true;
   treeGroup.add(canopy);
 }
+// Name carved into the bark. Worn by the wood so it takes a second to notice,
+// but it faces the path, so anyone walking up to the tree finds it.
+{
+  const carveTex = paint(512, (g, s) => {
+    const h = s * 0.62;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = 'bold 210px Georgia, "Times New Roman", serif';
+    g.fillStyle = 'rgba(38,22,10,0.9)';                    // the cut itself
+    g.fillText('Anel', s / 2, h / 2 + 5);
+    g.fillStyle = 'rgba(226,196,146,0.55)';                // lit edge of the groove
+    g.fillText('Anel', s / 2, h / 2 - 4);
+
+    // Erode it so the letters read as old bark, not a sticker
+    g.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 260; i++) {
+      g.beginPath();
+      g.arc(Math.random() * s, Math.random() * h, 1 + Math.random() * 7, 0, 7);
+      g.fillStyle = `rgba(0,0,0,${0.15 + Math.random() * 0.5})`;
+      g.fill();
+    }
+    g.globalCompositeOperation = 'source-over';
+  });
+
+  // Radius follows the trunk taper at this height so the carving sits flush.
+  const y = 3.4;
+  const radius = 2.7 + (2.7 * 0.72 - 2.7) * (y / 9) + 0.04;
+  const arc = 1.0;
+  const carving = new THREE.Mesh(
+    // theta 0 faces +Z, so centre the arc on +X, where the path brings you in
+    new THREE.CylinderGeometry(radius, radius, 1.6, 24, 1, true, Math.PI / 2 - arc / 2, arc),
+    new THREE.MeshStandardMaterial({
+      map: carveTex, transparent: true, roughness: 1, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2
+    })
+  );
+  carving.position.y = y;
+  carving.renderOrder = 1;
+  treeGroup.add(carving);
+}
+
 treeGroup.position.y = heightAt(0, 0);
 scene.add(treeGroup);
 
@@ -810,6 +851,32 @@ const calm = {
   }
 };
 
+// On-screen access to the three exercises. Always built, not just on touch
+// devices: a phone that reports no touch support would otherwise have no way
+// to reach them at all, since there is no keyboard.
+{
+  const bar = document.createElement('div');
+  Object.assign(bar.style, {
+    position: 'fixed', top: '14px', right: '14px', zIndex: 6,
+    display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: '90vw'
+  });
+  for (const [text, fn] of [['Respirar', () => breathing.toggle()],
+                            ['Relajar', () => pmr.toggle()],
+                            ['Calmar la ira', () => calm.toggle()]]) {
+    const b = document.createElement('button');
+    b.textContent = text;
+    Object.assign(b.style, {
+      font: 'inherit', fontSize: '.9rem', color: '#fff', padding: '.6rem 1rem',
+      background: 'rgba(0,0,0,.45)', border: '1px solid rgba(255,255,255,.35)',
+      borderRadius: '2rem', touchAction: 'manipulation', cursor: 'pointer'
+    });
+    // pointerup fires for both mouse and finger, and beats the 300ms tap delay
+    b.addEventListener('pointerup', (e) => { e.stopPropagation(); fn(); });
+    bar.appendChild(b);
+  }
+  document.body.appendChild(bar);
+}
+
 // --- touch and gamepad ----------------------------------------------------
 // Both feed the same pad object the movement code reads, so keyboard, thumb
 // and stick never fight each other for control.
@@ -835,24 +902,6 @@ if (isTouch) {
     background: 'radial-gradient(circle at 40% 35%,rgba(255,255,255,.6),rgba(180,195,230,.3))',
     boxShadow: '0 2px 12px rgba(0,0,0,.4)', opacity: 0, pointerEvents: 'none', transition: 'opacity .15s'
   });
-
-  // No keyboard on a tablet, so the three exercises need on-screen buttons.
-  const bar = style(document.createElement('div'), {
-    position: 'fixed', top: '16px', right: '16px', zIndex: 6, display: 'flex', gap: '8px'
-  });
-  for (const [text, fn] of [['Respirar', () => breathing.toggle()],
-                            ['Relajar', () => pmr.toggle()],
-                            ['Calmar la ira', () => calm.toggle()]]) {
-    const b = document.createElement('button');
-    b.textContent = text;
-    Object.assign(b.style, {
-      font: 'inherit', fontSize: '.9rem', color: '#fff', padding: '.5rem .9rem',
-      background: 'rgba(0,0,0,.42)', border: '1px solid rgba(255,255,255,.3)',
-      borderRadius: '2rem', touchAction: 'manipulation'
-    });
-    b.addEventListener('click', fn);
-    bar.appendChild(b);
-  }
 
   // Touch ids can legitimately be 0 on Android, so always compare with null.
   let moveId = null, lookId = null, lookPrev = null, cx = 0, cy = 0;
