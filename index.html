@@ -87,6 +87,7 @@ addEventListener('error', (e) => {
 import * as THREE from 'three';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -477,54 +478,66 @@ const makePetalGeo = () => {
   return g;
 };
 
-const buildBloom = () => {
-  const base = makePetalGeo();
+// --- flower models --------------------------------------------------------
+// The blooms are Kenney's low-poly flowers (CC0) rather than procedural petals:
+// ~76 triangles a plant, no textures, nine colour variants. At 7500 instances
+// that matters more than petal fidelity nobody sees from eye height.
+const FLOWER_URLS = ['red', 'yellow', 'purple']
+  .flatMap((c) => ['A', 'B', 'C'].map((v) => `assets/flowers/kenney_flower_${c}${v}.glb`));
+
+// Top-level await: 80KB of models, and every later section assumes the garden
+// already exists. Blocking here is simpler than threading a ready callback
+// through placement, quality presets and the render loop.
+const loader = new GLTFLoader();
+const LEAF_GREEN = 0x4f9c30;
+const variants = await Promise.all(FLOWER_URLS.map(async (url) => {
+  const gltf = await loader.loadAsync(url);
+  gltf.scene.updateMatrixWorld(true);
+
+  // One Kenney flower is a single mesh split by material — stem and petals come
+  // back as separate children. They stay separate (an InstancedMesh takes one
+  // material) but share one set of instance matrices, so a plant never splits.
   const parts = [];
-  const whorls = [[6, 0.062, 0.115, 1.15], [5, 0.040, 0.090, 0.80], [4, 0.020, 0.065, 0.40]];
-  for (const [n, radius, scale, pitch] of whorls) {
-    for (let i = 0; i < n; i++) {
-      const g = base.clone().scale(scale, scale, scale);
-      g.rotateX(pitch);
-      g.translate(0, 0, radius);
-      g.rotateY((i / n) * Math.PI * 2 + n * 0.7);
-      parts.push(g);
-    }
-  }
-  const bud = new THREE.ConeGeometry(0.028, 0.075, 6);
-  bud.translate(0, 0.035, 0);
-  parts.push(bud);
-  const sepal = new THREE.ConeGeometry(0.07, 0.06, 6);   // green calyx under the bloom
-  sepal.rotateX(Math.PI);
-  parts.push(sepal);
-  return mergeGeometries(parts);
-};
+  const box = new THREE.Box3();
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    // Kenney exports these with metallicFactor 1. There is no environment map
+    // here, so a fully metal surface has nothing to reflect and renders almost
+    // black — which is what buries the petal colours. Dial it back to a matte
+    // surface and the baked baseColor comes through.
+    o.material.metalness = 0;
+    o.material.roughness = 0.75;
+    // Their stem colour is a mint turquoise that reads as plastic next to this
+    // garden's greens. The petals keep whatever Kenney baked in.
+    if (o.material.name === 'grass') o.material.color.setHex(LEAF_GREEN);
+    const geo = o.geometry.clone().applyMatrix4(o.matrixWorld);
+    geo.computeBoundingBox();
+    box.union(geo.boundingBox);
+    parts.push({ geo, mat: o.material });
+  });
+  return { parts, box };
+}));
 
-const bloomGeo = buildBloom();
-const stemGeo = new THREE.CylinderGeometry(0.018, 0.03, 1, 5);
-stemGeo.translate(0, 0.5, 0);
-
-const leafGeo = (() => {                                  // pointed, slightly cupped leaf
-  const g = new THREE.PlaneGeometry(0.16, 0.3, 3, 4);
-  const a = g.attributes.position;
-  for (let i = 0; i < a.count; i++) {
-    const x = a.getX(i), y = a.getY(i);
-    const v = (y + 0.15) / 0.3;
-    a.setXYZ(i, x * Math.sin(v * Math.PI * 0.95), y, -Math.abs(x) * 0.35);
-  }
-  g.rotateX(-1.15);
-  g.translate(0, 0, 0.12);
-  g.computeVertexNormals();
-  return g;
-})();
+// One scale factor for all nine, taken from the tallest. Normalising each
+// variant to unit height instead would stretch the naturally short ones —
+// yellowC is wider than it is tall, and blown up to match redA it reads as a
+// mushroom. A shared factor keeps the size differences the artist intended.
+const tallest = Math.max(...variants.map((v) => v.box.max.y - v.box.min.y));
+for (const { parts, box } of variants) {
+  const k = 1 / tallest;
+  for (const p of parts) p.geo.translate(0, -box.min.y, 0).scale(k, k, k);
+}
 
 // --- rose instancing ------------------------------------------------------
 // Wind bend. The amplitude comes from height above the terrain, not from local
 // vertex y, so stem, leaf and bloom of one plant always displace by the same
 // amount at the same height and stay welded together.
+// One shared uniform for every flower material: they all bend on the same clock,
+// and the render loop then has a single value to write instead of one per part.
+const swayTime = { value: 0 };
 const sway = (mat) => {
-  mat.userData.time = { value: 0 };
   mat.onBeforeCompile = (s) => {
-    s.uniforms.time = mat.userData.time;
+    s.uniforms.time = swayTime;
     s.vertexShader = `uniform float time;
       const float HILL_H = ${HILL_H.toFixed(1)};
       const float HILL_R = ${HILL_R.toFixed(1)};
@@ -545,18 +558,6 @@ const sway = (mat) => {
   return mat;
 };
 
-const stems = new THREE.InstancedMesh(stemGeo,
-  sway(new THREE.MeshStandardMaterial({ color: 0x2e6b21, roughness: 0.85 })), ROSE_COUNT);
-const blooms = new THREE.InstancedMesh(bloomGeo,
-  sway(new THREE.MeshStandardMaterial({
-    map: petalTex, roughness: 0.62, side: THREE.DoubleSide, vertexColors: false
-  })), ROSE_COUNT);
-const leaves = new THREE.InstancedMesh(leafGeo,
-  sway(new THREE.MeshStandardMaterial({
-    map: leafTex, color: 0x4f9c30, roughness: 0.8, side: THREE.DoubleSide
-  })), ROSE_COUNT);
-[stems, blooms, leaves].forEach((m) => { m.castShadow = true; scene.add(m); });
-
 const PALETTE = [0xd81f36, 0xe8455c, 0xff7a95, 0xf3c02a, 0xfff0e0, 0xb3122c, 0xff9ec4, 0xef5a2a];
 const m4 = new THREE.Matrix4();
 const quat = new THREE.Quaternion();
@@ -564,38 +565,43 @@ const v3 = new THREE.Vector3();
 const scl = new THREE.Vector3();
 const color = new THREE.Color();
 
-let placed = 0, guard = 0;
-while (placed < ROSE_COUNT && guard++ < ROSE_COUNT * 30) {
+// Pick the spots first, assign models second. A plant is now a whole model
+// rather than a stem plus a bloom stacked on top, so there is one transform per
+// plant and no stem axis to follow to find where the bloom sits.
+const spots = [];
+let guard = 0;
+while (spots.length < ROSE_COUNT && guard++ < ROSE_COUNT * 30) {
   const x = (Math.random() * 2 - 1) * WORLD * 0.78;
   const z = (Math.random() * 2 - 1) * WORLD * 0.78;
   if (Math.hypot(x, z) < 9) continue;
   if (distToPath(x, z) < PATH_HALF_WIDTH + 0.35) continue;
 
-  const y = heightAt(x, z);
+  // Metres for the tallest variant; the shorter ones come out proportionally
+  // shorter. Kept at the procedural roses' original range — anything lower and
+  // the plants sit below the brow of the hill, leaving the ridge reading as
+  // bare grass from the spawn point.
   const h = 0.55 + Math.random() * 0.8;
-  const yaw = Math.random() * Math.PI * 2;
   const tilt = (Math.random() - 0.5) * 0.35;
-  quat.setFromEuler(new THREE.Euler(tilt, yaw, tilt * 0.5));
-
-  m4.compose(v3.set(x, y, z), quat, scl.set(1, h, 1));
-  stems.setMatrixAt(placed, m4);
-
-  // The stem is tilted, so its top is not straight above its base. Follow the
-  // stem axis to find where the bloom and the leaf actually sit on it.
-  const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(quat);
-
-  const bs = 0.85 + Math.random() * 0.6;
-  m4.compose(v3.set(x, y, z).addScaledVector(axis, h), quat, scl.set(bs, bs, bs));
-  blooms.setMatrixAt(placed, m4);
-  blooms.setColorAt(placed, color.setHex(PALETTE[placed % PALETTE.length]));
-
-  // same yaw as the stem so the leaf bends with it instead of drifting off
-  m4.compose(v3.set(x, y, z).addScaledVector(axis, h * 0.5), quat, scl.set(1, 1, 1));
-  leaves.setMatrixAt(placed, m4);
-  placed++;
+  quat.setFromEuler(new THREE.Euler(tilt, Math.random() * Math.PI * 2, tilt * 0.5));
+  spots.push(m4.compose(v3.set(x, heightAt(x, z), z), quat, scl.setScalar(h)).clone());
 }
-[stems, blooms, leaves].forEach((m) => { m.count = placed; m.instanceMatrix.needsUpdate = true; });
-blooms.instanceColor.needsUpdate = true;
+const placed = spots.length;
+
+// Spots are generated in random order, so dealing them round-robin scatters the
+// nine colours evenly without a second shuffle.
+const flowers = [];
+variants.forEach(({ parts }, vi) => {
+  const mine = spots.filter((_, i) => i % variants.length === vi);
+  for (const { geo, mat } of parts) {
+    const m = new THREE.InstancedMesh(geo, sway(mat.clone()), mine.length);
+    mine.forEach((s, i) => m.setMatrixAt(i, s));
+    m.instanceMatrix.needsUpdate = true;
+    m.castShadow = true;
+    m.userData.full = mine.length;   // applyQuality thins from this, not from count
+    scene.add(m);
+    flowers.push(m);
+  }
+});
 
 // --- drifting petals ------------------------------------------------------
 // Real petal shapes that tumble as they fall, recycled inside a box that
@@ -922,9 +928,10 @@ const applyQuality = () => {
   motes.visible = !lowSpec;
 
   // Instances are placed in random order, so trimming the count just thins the
-  // field out evenly. No geometry is rebuilt.
-  const roses = lowSpec ? Math.min(2200, placed) : placed;
-  for (const m of [stems, blooms, leaves]) m.count = roses;
+  // field out evenly. No geometry is rebuilt. The ratio is applied per mesh
+  // because each colour variant holds its own slice of the field.
+  const keep = lowSpec ? Math.min(1, 2200 / placed) : 1;
+  for (const m of flowers) m.count = Math.round(m.userData.full * keep);
   petals.count = lowSpec ? 120 : FALL_COUNT;
 
   // Turning the shadow map on or off changes the shaders, so every material
@@ -1159,7 +1166,7 @@ let bob = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
   const t = clock.elapsedTime;
-  for (const m of [stems.material, blooms.material, leaves.material]) m.userData.time.value = t;
+  swayTime.value = t;
 
   const padMoved = gamepad(dt);
   breathing.update(dt);
