@@ -8,7 +8,9 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- viewport-fit=cover so the garden fills a notched phone; the controls below
+     keep clear of the notch with env(safe-area-inset-*). -->
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Jardín de Rosas</title>
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#7ec8f0;font-family:system-ui,sans-serif}
@@ -706,6 +708,7 @@ camera.lookAt(0, heightAt(0, 0) + 12, 0);   // face the tree on the hill
 
 const hud = document.getElementById('hud');
 const ambience = document.getElementById('ambience');
+const rotateEl = document.getElementById('rotate');
 ambience.volume = 0.45;
 
 hud.addEventListener('click', async () => {
@@ -909,7 +912,10 @@ const calm = {
 let lowSpec = isTouch;
 const applyQuality = () => {
   renderer.setPixelRatio(lowSpec ? 1 : Math.min(devicePixelRatio, 2));
-  composer.setSize(innerWidth, innerHeight);
+  // Take the size from the renderer, not from innerWidth: after a rotation the
+  // renderer already holds the corrected size and innerWidth may not.
+  const size = renderer.getSize(new THREE.Vector2());
+  composer.setSize(size.x, size.y);
   renderer.shadowMap.enabled = !lowSpec;
   bloomPass.enabled = !lowSpec;      // bloom costs several downsample passes
   shafts.visible = !lowSpec;
@@ -929,7 +935,9 @@ const applyQuality = () => {
 {
   const bar = document.createElement('div');
   Object.assign(bar.style, {
-    position: 'fixed', top: '14px', right: '14px', zIndex: 6,
+    position: 'fixed', zIndex: 6,
+    top: 'calc(14px + env(safe-area-inset-top))',
+    right: 'calc(14px + env(safe-area-inset-right))',
     display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: '90vw'
   });
   const quality = ['Rendimiento', (b) => {
@@ -961,6 +969,10 @@ applyQuality();
 // and stick never fight each other for control.
 const pad = { fwd: 0, strafe: 0, run: false, active: false };
 const LOOK_LIMIT = Math.PI / 2 - 0.05;
+// Filled in by the touch block below; the viewport handler at the bottom of the
+// file calls them and has to exist whether or not this is a touch device.
+let recenterJoy = () => {};
+let dropTouches = () => {};
 const turn = (dx, dy) => {
   camera.rotation.y -= dx;
   camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x - dy, -LOOK_LIMIT, LOOK_LIMIT);
@@ -970,7 +982,12 @@ if (isTouch) {
   const JOY_R = 55, DEAD = 8, LOOK_SPEED = 0.0042;
   const style = (el, css) => (Object.assign(el.style, css), document.body.appendChild(el), el);
   const base = style(document.createElement('div'), {
-    position: 'fixed', bottom: '40px', left: '40px', width: '110px', height: '110px',
+    position: 'fixed', width: '110px', height: '110px',
+    // In landscape the notch sits on one of the short edges, right where the
+    // thumb rests, so the joystick is offset by the safe area rather than a
+    // flat 40px.
+    bottom: 'calc(28px + env(safe-area-inset-bottom))',
+    left: 'calc(28px + env(safe-area-inset-left))',
     background: 'radial-gradient(circle,rgba(255,255,255,.14),rgba(255,255,255,.04) 70%)',
     border: '2px solid rgba(255,255,255,.28)', borderRadius: '50%', zIndex: 5, pointerEvents: 'none'
   });
@@ -989,8 +1006,20 @@ if (isTouch) {
     thumb.style.left = `${cx - 27}px`;
     thumb.style.top = `${cy - 27}px`;
   };
-  addEventListener('resize', recenter);
+  recenterJoy = recenter;
   recenter();
+
+  // A finger still down when the phone turns keeps the half it started in, so
+  // after the rotation the left thumb is steering and the right one walking.
+  // Forget every touch instead: the next press picks its role from the new
+  // layout.
+  dropTouches = () => {
+    moveId = lookId = lookPrev = null;
+    pad.fwd = pad.strafe = 0;
+    pad.run = false;
+    thumb.style.opacity = 0;
+    recenter();
+  };
 
   const drag = (x, y) => {
     const dx = x - cx, dy = y - cy, dist = Math.hypot(dx, dy);
@@ -1006,6 +1035,11 @@ if (isTouch) {
 
   addEventListener('touchstart', (e) => {
     if (!hud.classList.contains('hidden')) return;
+    // The "gira el teléfono" overlay is CSS-driven, so ask the CSS whether it is
+    // up rather than re-deriving the media query here. Touches behind it used to
+    // reach the camera, which is what made a portrait phone feel like it was
+    // being steered sideways.
+    if (getComputedStyle(rotateEl).display !== 'none') return;
     if (e.target.closest('button')) return;      // let the exercise buttons work
     e.preventDefault();
     pad.active = true;
@@ -1088,12 +1122,35 @@ const gamepad = (dt) => {
   return moved;
 };
 
-addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
-  composer.setSize(innerWidth, innerHeight);
-});
+// --- viewport -------------------------------------------------------------
+// One handler for every way the usable area can change. On a phone `resize`
+// fires during an orientation change while innerWidth/innerHeight still report
+// the old shape, so the canvas and the joystick centre end up laid out for the
+// orientation the phone just left. Coalescing into a rAF lets layout settle
+// first, and visualViewport reports the area actually left over once the URL
+// bar slides in or out.
+let syncQueued = false;
+const syncViewport = () => {
+  if (syncQueued) return;
+  syncQueued = true;
+  requestAnimationFrame(() => {
+    syncQueued = false;
+    const w = Math.round(visualViewport?.width || innerWidth);
+    const h = Math.round(visualViewport?.height || innerHeight);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+    composer.setSize(w, h);
+    recenterJoy();
+  });
+};
+addEventListener('resize', syncViewport);
+addEventListener('orientationchange', () => { dropTouches(); syncViewport(); });
+// Safari fires this without a window resize when the URL bar hides.
+visualViewport?.addEventListener('resize', syncViewport);
+// Some Androids settle the new size only after orientationchange has passed.
+screen.orientation?.addEventListener?.('change', () => { dropTouches(); syncViewport(); });
+syncViewport();
 
 // --- loop -----------------------------------------------------------------
 const clock = new THREE.Clock();

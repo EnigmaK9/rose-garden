@@ -1,0 +1,334 @@
+% Creation Date: 2026-07-20
+% Last Modified Date: 2026-07-20
+% Description: LaTeX source for the Spanish user guide (user_guide_es.pdf).
+% Author: enigmak9
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish]{babel}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+\usepackage{hyperref}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{xcolor}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue,
+  urlcolor=blue,
+  pdftitle={Jardín de Rosas — Guía de Usuario},
+  pdfauthor={enigmak9},
+  pdfsubject={Guía de usuario del jardín de rosas interactivo en Three.js},
+  pdfkeywords={jardín, rosas, three.js, meditación, respiración, relajación}
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{Jardín de Rosas}
+\fancyhead[R]{Guía de Usuario}
+\fancyfoot[C]{\thepage}
+
+\title{ Jardín de Rosas \\[0.3em] \Large Guía de Usuario}
+\author{enigmak9}
+\date{20 de julio de 2026}
+
+\begin{document}
+
+\maketitle
+\thispagestyle{empty}
+
+\vspace{2cm}
+
+\begin{center}
+  \emph{Un jardín interactivo en primera persona para caminar, respirar y calmar la mente.}
+\end{center}
+
+\newpage
+
+\tableofcontents
+\newpage
+
+\section{Introducción}
+
+Jardín de Rosas es una experiencia interactiva en primera persona construida
+con Three.js. Caminas por un sendero de grava que serpentea sobre una colina
+verde, rodeado de miles de rosas que se mecen con el viento. En la cima hay
+un árbol frondoso bajo un sol bajo de hora dorada. El jardín incluye tres
+ejercicios guiados de regulación emocional: respiración diafragmática,
+relajación muscular progresiva y una secuencia para calmar la ira.
+
+No hay objetivos, puntuaciones ni enemigos. Es un espacio para estar presente.
+
+\section{Requisitos}
+
+\begin{itemize}
+  \item Un navegador moderno con soporte WebGL (Chrome, Firefox, Edge, Safari).
+  \item Conexión a internet para cargar Three.js desde la CDN (unpkg).
+  \item Un servidor HTTP local. No funciona desde \texttt{file://} porque los
+    navegadores bloquean la carga de audio desde el sistema de archivos.
+\end{itemize}
+
+\section{Cómo ejecutarlo}
+
+Abre una terminal en la carpeta del proyecto y ejecuta:
+
+\begin{verbatim}
+python3 -m http.server 8137
+\end{verbatim}
+
+Luego abre \texttt{http://localhost:8137/index.html} en tu navegador.
+
+También puedes usar cualquier otro servidor HTTP (Node.js, PHP, Nginx, etc.).
+
+\section{Controles}
+
+El jardín acepta tres métodos de entrada simultáneamente: teclado y ratón,
+pantalla táctil y mando de videojuegos.
+
+\subsection{Teclado y ratón}
+
+\begin{itemize}[leftmargin=*]
+  \item \textbf{W, A, S, D} o \textbf{flechas}: moverte por el jardín.
+  \item \textbf{Ratón}: mirar alrededor.
+  \item \textbf{Shift} (izquierdo o derecho): correr.
+  \item \textbf{B}: activar/desactivar respiración guiada.
+  \item \textbf{R}: activar/desactivar relajación muscular progresiva.
+  \item \textbf{C}: activar/desactivar secuencia para calmar la ira.
+  \item \textbf{M}: silenciar/activar la música ambiental.
+  \item \textbf{Esc}: soltar el puntero del ratón.
+  \item \textbf{1--5}: alternar capas visuales (niebla, brillo, rayos de luz,
+    polvo, cielo).
+\end{itemize}
+
+\subsection{Pantalla táctil (móvil y tablet)}
+
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Joystick izquierdo}: mueve el personaje. Aparece al tocar la
+    mitad izquierda de la pantalla. Empujar el joystick hasta el borde activa
+    la carrera.
+  \item \textbf{Arrastrar en la mitad derecha}: gira la cámara.
+  \item \textbf{Botones superiores}: acceso a los tres ejercicios y al ajuste
+    de calidad.
+\end{itemize}
+
+\textbf{Importante}: el jardín se usa en horizontal (apaisado). Si sostienes
+el teléfono en vertical, aparece un aviso para girarlo.
+
+\subsection{Mando de videojuegos}
+
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Stick izquierdo} o \textbf{D-pad}: moverte.
+  \item \textbf{Stick derecho}: mirar.
+  \item \textbf{L3} (presionar stick izquierdo): correr.
+  \item \textbf{X}: respiración guiada.
+  \item \textbf{Y}: relajación progresiva.
+  \item \textbf{LB}: calmar la ira.
+  \item \textbf{A}: iniciar audio.
+  \item \textbf{B}: silenciar/activar audio.
+\end{itemize}
+
+\section{El jardín}
+
+\subsection{El sendero}
+
+El sendero de grava describe un recorrido circular que sube y baja por la
+colina. Está salpicado de pétalos caídos. Puedes seguirlo o desviarte entre
+las rosas. No puedes atravesar el tronco del árbol ni salirte de los límites
+del mundo.
+
+\subsection{Las rosas}
+
+Hay 7500 rosas en la versión de escritorio (2200 en móvil). Cada flor tiene
+tres capas de pétalos alrededor de un capullo central. Los colores varían
+entre rojos, rosas, naranjas y cremas. Todas las rosas se doblan con el
+viento: el tallo, la hoja y la flor de una misma planta se mueven juntas.
+
+\subsection{El árbol}
+
+En la cima de la colina hay un árbol generado por procedimiento. Su tronco
+tiene un nombre grabado en la corteza, visible desde el sendero. La copa está
+formada por masas irregulares de follaje que proyectan sombra.
+
+\subsection{La atmósfera}
+
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Cielo}: degradado de azul a dorado con nubes suaves generadas
+    por ruido. El sol tiene un halo apretado y el horizonte se quema a un tono
+    cálido.
+  \item \textbf{Rayos de luz}: cuatro haces que atraviesan la copa del árbol
+    hacia el suelo.
+  \item \textbf{Polvo en suspensión}: motas doradas que flotan en el aire,
+    visibles a contraluz.
+  \item \textbf{Pétalos cayendo}: pétalos sueltos que revolotean por el jardín.
+    Se reciclan alrededor del jugador para que el aire siempre esté lleno.
+  \item \textbf{Post-procesado}: viñeta suave, tono cálido y un sutil efecto de
+    brillo (bloom) alrededor del disco solar.
+\end{itemize}
+
+\section{Ejercicios guiados}
+
+Cada ejercicio muestra un disco flotante frente a la cámara que marca el
+ritmo, y un texto en la parte inferior de la pantalla con la instrucción del
+momento.
+
+\subsection{Respiración diafragmática (tecla B)}
+
+Ciclo 4-4-6: \textbf{inhalar 4 segundos}, \textbf{sostener 4 segundos},
+\textbf{exhalar 6 segundos}.
+
+El disco se expande al inhalar, se mantiene durante la retención y se encoge
+al exhalar. No hay un número fijo de ciclos: el ejercicio continúa hasta que
+lo desactivas. Un contador muestra el ciclo actual.
+
+Esta pauta de respiración activa el sistema parasimpático mediante
+estimulación vagal. La exhalación más larga que la inhalación es lo que reduce
+la frecuencia cardíaca.
+
+\subsection{Relajación muscular progresiva (tecla R)}
+
+Basada en la abreviación de siete grupos de Bernstein y Borkovec del protocolo
+de Jacobson. El orden es fijo y sigue la práctica clínica:
+
+\begin{enumerate}[leftmargin=*]
+  \item \textbf{Brazo derecho}: cierra el puño y flexiona el bíceps (5s).
+    Luego suelta (10s).
+  \item \textbf{Brazo izquierdo}: igual.
+  \item \textbf{Cara}: frunce la frente, cierra los ojos y aprieta la
+    mandíbula (5s). Suelta (10s).
+  \item \textbf{Cuello}: lleva la barbilla hacia el pecho sin tocarlo (5s).
+    Suelta (10s).
+  \item \textbf{Tronco}: junta los omóplatos y tensa el abdomen (5s). Suelta
+    (10s).
+  \item \textbf{Pierna derecha}: estírala y apunta el pie hacia ti (5s).
+    Suelta (10s).
+  \item \textbf{Pierna izquierda}: igual.
+\end{enumerate}
+
+Durante la fase de tensión, el disco se encoge y cambia de color naranja a
+rojo. Durante la fase de distensión, se expande y cambia de rojo a azul frío.
+El cambio de color sirve como retroalimentación visual: la calidez se asocia
+con la tensión y la frialdad con la relajación.
+
+\subsection{Calmar la ira (tecla C)}
+
+Este ejercicio combina dos técnicas:
+
+\textbf{Fase 1 — Respiración con exhalación prolongada.} Tres ciclos de
+inhalar 4 segundos y exhalar 8 segundos. La exhalación dura el doble que la
+inhalación. Esto aumenta la variabilidad de la frecuencia cardíaca y reduce la
+activación fisiológica más que respirar hondo.
+
+\textbf{Fase 2 — Anclaje sensorial 5-4-3-2-1.} La atención se dirige al
+exterior para interrumpir el bucle de rumiación que mantiene la ira:
+
+\begin{itemize}[leftmargin=*]
+  \item 5 cosas que puedas ver.
+  \item 4 cosas que puedas oír.
+  \item 3 cosas que puedas tocar.
+  \item 2 cosas que puedas oler.
+  \item 1 cosa de este momento que agradezcas.
+\end{itemize}
+
+El ejercicio termina con la indicación ``Camina despacio. La ira baja sola
+cuando deja de alimentarse.''
+
+\textbf{Nota}: si la respiración guiada está activa al iniciar este ejercicio,
+se desactiva automáticamente para que los dos ritmos no compitan.
+
+\section{Ajuste de calidad}
+
+El botón \textbf{Calidad/Rendimiento} (arriba a la derecha) alterna entre dos
+modos:
+
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Rendimiento} (predeterminado en móviles): sin sombras, sin
+    post-procesado, menos rosas (2200), menos pétalos, sin rayos de luz ni
+    polvo. Relación de píxeles fija a 1.
+  \item \textbf{Calidad} (predeterminado en escritorio): sombras suaves, efecto
+    de brillo, los 7500 rosas, todos los efectos atmosféricos. Relación de
+    píxeles hasta 2x.
+\end{itemize}
+
+Puedes cambiar entre modos en cualquier momento sin recargar la página.
+
+\section{Capas de atmósfera (teclas 1--5)}
+
+Para ajustar el aspecto visual o aislar qué capa está causando un problema,
+las teclas 1 a 5 encienden y apagan elementos individuales:
+
+\begin{itemize}[leftmargin=*]
+  \item \textbf{1}: niebla (empaña el horizonte).
+  \item \textbf{2}: brillo (bloom alrededor del sol).
+  \item \textbf{3}: rayos de luz (haces bajo el árbol).
+  \item \textbf{4}: polvo en suspensión (motas doradas).
+  \item \textbf{5}: cielo (la esfera del fondo).
+\end{itemize}
+
+\section{Solución de problemas}
+
+\subsection{No se ve nada, pantalla en blanco}
+
+Si hay un error, debería aparecer un mensaje en pantalla. Si no aparece nada:
+
+\begin{itemize}
+  \item Abre las herramientas de desarrollo (F12) y revisa la consola.
+  \item Verifica que usaste un servidor HTTP, no \texttt{file://}.
+  \item En móvil, asegúrate de que WebGL está disponible. Algunos navegadores
+    muy antiguos no lo soportan.
+\end{itemize}
+
+\subsection{El audio no suena}
+
+Los navegadores bloquean la reproducción automática de audio. El sonido
+comienza al hacer clic en la pantalla de inicio. Si aun así no suena:
+
+\begin{itemize}
+  \item Verifica que el volumen del sistema no esté en silencio.
+  \item Presiona M para asegurarte de que el audio no está silenciado.
+  \item En iOS, activa el interruptor de silencio físico del dispositivo.
+\end{itemize}
+
+\subsection{El jardín va lento en mi teléfono}
+
+Activa el modo \textbf{Rendimiento} con el botón superior derecho. Esto reduce
+la cantidad de rosas, desactiva sombras y efectos, y baja la resolución
+interna. Si aun así va lento, cierra otras aplicaciones para liberar memoria.
+
+\subsection{Los ejercicios no responden}
+
+Los ejercicios se activan con las teclas B, R y C, o con los botones en
+pantalla, o con los botones del mando. Revisa que el puntero del ratón esté
+bloqueado (hiciste clic en la pantalla de inicio) para que las teclas
+funcionen. En móvil, los botones de ejercicio funcionan siempre que hayas
+salido de la pantalla de inicio.
+
+\subsection{El joystick no aparece en el móvil}
+
+El joystick solo aparece después de tocar la pantalla de inicio y solo en la
+mitad izquierda. Si estás en vertical, gira el teléfono a horizontal. Si el
+problema persiste, recarga la página.
+
+\section{Créditos}
+
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Modelado 3D, shaders, terreno y diseño}: enigmak9.
+  \item \textbf{Motor}: Three.js (licencia MIT).
+  \item \textbf{Audio ambiental}: original.
+  \item \textbf{Texturas}: generadas por código en el momento de carga. No se
+    usan imágenes externas.
+\end{itemize}
+
+\section{Licencia}
+
+Jardín de Rosas se distribuye bajo la licencia MIT. Eres libre de usarlo,
+modificarlo y distribuir tu propia versión, siempre que mantengas el aviso de
+licencia original.
+
+El texto completo de la licencia está en el archivo \texttt{LICENSE} del
+repositorio.
+
+\end{document}

@@ -1,68 +1,107 @@
-# Jardín de Rosas
+<!--
+  Creation Date: 2026-07-20
+  Last Modified Date: 2026-07-20
+  Description: Project README for Jardín de Rosas — first-person walkable rose garden.
+  Author: enigmak9
+-->
+# Jardin de Rosas
 
-Jardín de rosas en primera persona hecho en three.js, en un solo archivo HTML.
-Se camina por un sendero de grava que serpentea sobre una colina con un árbol
-en la cima, bajo un sol bajo de hora dorada.
+First-person walkable rose garden built with Three.js in a single self-contained
+HTML file. Walk a gravel path winding up a hill to a tree at the summit, under
+a low golden-hour sun. Three guided therapeutic exercises are built in:
+diaphragmatic breathing, progressive muscle relaxation, and anger
+de-escalation with sensory grounding.
 
-## Cómo correrlo
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Three.js](https://img.shields.io/badge/Three.js-0.169-black)](https://threejs.org/)
+[![Vanilla JS](https://img.shields.io/badge/Vanilla-JS-f7df1e)](https://developer.mozilla.org/en-US/docs/Web/JavaScript)
 
-Necesita un servidor HTTP — `file://` bloquea la carga del audio.
+## Quick Start
+
+Serves from any HTTP server — `file://` blocks audio loading.
 
 ```bash
 python3 -m http.server 8137
 ```
 
-Luego abre `http://localhost:8137/index.html`.
+Then open `http://localhost:8137/index.html`.
 
-## Controles
+No build step, no dependencies to install. Three.js loads via importmap from
+unpkg.
 
-| Acción | Teclado | Mando | Táctil |
+## Controls
+
+| Action | Keyboard | Gamepad | Touch |
 |---|---|---|---|
-| Moverse | WASD o flechas | Stick izquierdo o D-pad | Joystick izquierdo |
-| Mirar | Mouse | Stick derecho | Arrastrar a la derecha |
-| Correr | Shift | L3 | Empujar el joystick al tope |
-| Respiración guiada | B | X | Botón "Respirar" |
-| Relajación progresiva | R | Y | Botón "Relajar" |
-| Calmar la ira | C | LB | Botón "Calmar la ira" |
-| Silenciar música | M | B | — |
+| Move | WASD or arrows | Left stick / D-pad | Left joystick |
+| Look | Mouse | Right stick | Drag right half |
+| Run | Shift | L3 | Push joystick to edge |
+| Guided breathing | B | X | Button "Respirar" |
+| Progressive relaxation | R | Y | Button "Relajar" |
+| Anger calm-down | C | LB | Button "Calmar la ira" |
+| Toggle music | M | B | — |
 
-Las teclas 1 a 5 encienden y apagan niebla, bloom, rayos de luz, polvo y cielo,
-para aislar capas de atmósfera al ajustar el aspecto.
+Keys 1–5 toggle atmosphere layers (fog, bloom, light shafts, dust motes, sky)
+for isolation during visual tuning.
 
-## Ejercicios
+## Therapeutic Exercises
 
-Tres prácticas guiadas, cada una con un disco que marca el ritmo frente a la cámara.
+Three guided practices, each with a pacing disc that floats in front of the
+camera.
 
-- **Respiración diafragmática** en ritmo 4-4-6: inhalar 4s, sostener 4s, exhalar 6s.
-- **Relajación muscular progresiva**, la abreviación de siete grupos de Bernstein
-  y Borkovec del protocolo de Jacobson, con 5s de tensión y 10s de distensión por
-  grupo. El orden es fijo: brazo dominante, brazo no dominante, cara, cuello,
-  tronco, pierna dominante, pierna no dominante.
-- **Calma para un momento de ira**: tres ciclos de respiración con exhalación
-  prolongada (4s dentro, 8s fuera — lo que baja la activación es que la
-  exhalación dure el doble, no respirar más hondo), seguidos de anclaje sensorial
-  5-4-3-2-1.
+- **Diaphragmatic breathing** in 4-4-6 rhythm: inhale 4s, hold 4s, exhale 6s.
+- **Progressive muscle relaxation**, the seven-group abbreviation by Bernstein
+  and Borkovec of the Jacobson protocol, with 5s tension and 10s release per
+  group. Fixed clinical order: dominant arm, non-dominant arm, face, neck,
+  trunk, dominant leg, non-dominant leg.
+- **Anger calm-down**: three cycles of paced breathing with prolonged exhale
+  (4s in, 8s out — the exhale lasting twice as long is what lowers arousal, not
+  breathing deeper), followed by 5-4-3-2-1 sensory grounding.
 
-Son prácticas comunes de regulación emocional. No sustituyen tratamiento.
+These are common emotional-regulation practices. They do not replace
+professional treatment.
 
-## Cómo está hecho
+## How It Is Built
 
-Un solo `index.html` sin build ni dependencias instaladas — three.js entra por
-importmap desde unpkg. Todas las texturas se pintan en canvas al cargar, así que
-no hay assets de imagen: pasto, grava, corteza, follaje y pétalos.
+A single `index.html` — no build, no installed dependencies. All textures are
+painted on canvas at load time: grass, gravel, bark, foliage, and petals.
+Zero image assets.
 
-- Terreno: montículo gaussiano; sendero, rosas, pétalos y cámara muestrean la
-  misma función `heightAt`.
-- Rosas: 7500 plantas instanciadas, cada flor con tres verticilos de pétalos
-  curvados sobre un capullo. El viento se calcula en el vertex shader con la
-  amplitud tomada de la altura sobre el terreno, para que tallo, hoja y flor de
-  una misma planta se doblen igual y no se separen.
-- Árbol: ramificación recursiva de cuatro niveles fusionada en una geometría,
-  con copa de blobs deformados por ruido.
-- Atmósfera: bloom, grado cálido con viñeta, rayos de luz aditivos y polvo en
-  suspensión.
+- **Terrain**: Gaussian hill; the path, roses, petals, and camera all sample
+  the same `heightAt` function.
+- **Roses**: 7500 instanced plants (2200 on phones), each bloom built from
+  three whorls of curled petals around a bud. Wind sway runs in the vertex
+  shader, with amplitude derived from height above terrain so stem, leaf, and
+  bloom of one plant bend together and stay welded.
+- **Tree**: four-level recursive branching merged into one geometry, with a
+  canopy of noise-deformed blobs. A name is carved into the bark.
+- **Atmosphere**: UnrealBloomPass, warm color grade with vignette, additive
+  light shafts, and floating dust motes.
+- **Sky**: procedural shader with layered noise clouds, sun halo, and horizon
+  burn — no skybox texture.
 
-## Créditos
+## File Structure
 
-Modelo de rosa, árbol, terreno y shaders: propios.
-three.js bajo licencia MIT.
+```
+rose-garden/
+  index.html          — the entire application
+  audio/
+    rose-garden.mp3   — ambient loop
+  docs/
+    architecture.md   — system design and data flow
+    flowcharts.md     — Mermaid diagrams
+    user_guide_es.tex — Spanish user guide (LaTeX)
+    exercises.md      — clinical references for the exercises
+  CONTRIBUTING.md
+  README.md
+```
+
+## Credits
+
+Rose model, tree, terrain, and shaders: original work.
+Three.js under MIT license.
+Ambient audio: original.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
