@@ -45,6 +45,18 @@
 <!-- Browsers block autoplay, so playback starts on the click that locks the pointer. -->
 <audio id="ambience" src="audio/rose-garden.mp3" loop preload="auto"></audio>
 
+<!-- Surfaces load errors on screen. Without this a failure in the module leaves
+     a blank page with no way to tell what happened from a phone. -->
+<script>
+addEventListener('error', (e) => {
+  const box = document.getElementById('hud');
+  if (!box) return;
+  box.classList.remove('hidden');
+  box.innerHTML = '<div style="color:#ffb4b4"><h1>Error al cargar</h1><p>' +
+    String(e.message || e.error || 'desconocido').replace(/[<>]/g, '') + '</p></div>';
+});
+</script>
+
 <script type="importmap">
 {"imports":{
   "three":"https://unpkg.com/three@0.169.0/build/three.module.js",
@@ -855,6 +867,10 @@ const calm = {
 // devices: a phone that reports no touch support would otherwise have no way
 // to reach them at all, since there is no keyboard.
 // --- quality preset -------------------------------------------------------
+// Declared here, above every use: the touch check has to exist before the
+// quality preset reads it, or the module dies in the temporal dead zone.
+const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+
 // Phones default to the light preset: they are the ones that struggle, and a
 // first impression at 8fps is worse than one without shadows.
 let lowSpec = isTouch;
@@ -918,7 +934,6 @@ const turn = (dx, dy) => {
   camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x - dy, -LOOK_LIMIT, LOOK_LIMIT);
 };
 
-const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 if (isTouch) {
   const JOY_R = 55, DEAD = 8, LOOK_SPEED = 0.0042;
   const style = (el, css) => (Object.assign(el.style, css), document.body.appendChild(el), el);
