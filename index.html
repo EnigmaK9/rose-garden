@@ -51,7 +51,7 @@
   <small>
     WASD o flechas para moverte &middot; el mouse para mirar &middot; Shift para correr<br>
     B respiración guiada &middot; R relajación progresiva &middot; C para calmar la ira<br>
-    M silencia la música &middot; Esc para salir<br>
+    F cambia el estilo de flores &middot; M silencia la música &middot; Esc para salir<br>
     En móvil o tablet: el joystick de la izquierda te mueve, arrastra a la derecha para mirar<br>
     Con mando: stick izquierdo para moverte, X respirar, Y relajarte, LB calmar la ira
   </small>
@@ -658,6 +658,141 @@ variants.forEach(({ parts }, vi) => {
   }
 });
 
+// --- detailed roses (high definition) -------------------------------------
+// A rose garden earns actual roses up close. These photoscanned models run
+// ~10k triangles with a 2.5MB texture each — far too heavy for the whole field
+// on a phone — so they stand in for the Kenney low-poly flowers only in the
+// high preset and only across a subset of the plants. applyQuality swaps the
+// two sets by visibility, reusing the exact same placements so nothing shifts.
+const ROSE_HD_URLS = ['rozowa_roza', 'zolta_roza', 'biala_roza', 'fioletowa_roza', 'herbaciana_roza', 'rose']
+  .map((n) => `assets/flowers/hd/${n}.glb`);
+const HD_FLOWERS = isTouch ? 0 : 4000;   // detailed instances shown in the high preset
+
+const hqFlowers = [];
+if (HD_FLOWERS > 0) {
+  const roses = await Promise.all(ROSE_HD_URLS.map(async (url) => {
+    const gltf = await loader.loadAsync(url);
+    gltf.scene.updateMatrixWorld(true);
+    let geo, mat;
+    const box = new THREE.Box3();
+    gltf.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      o.material.metalness = 0;            // photoscan PBR renders dark fully metallic
+      o.material.roughness = Math.min(o.material.roughness ?? 1, 0.85);
+      geo = o.geometry.clone().applyMatrix4(o.matrixWorld);
+      geo.computeBoundingBox();
+      box.union(geo.boundingBox);
+      mat = o.material;
+    });
+    return { geo, mat, box };
+  }));
+
+  // All six stand ~0.5m; one shared factor to unit height keeps their relative
+  // sizes, same as the Kenney set, so the h scale below reads as metres.
+  const tall = Math.max(...roses.map((r) => r.box.max.y - r.box.min.y));
+  const subset = spots.slice(0, HD_FLOWERS);
+  roses.forEach(({ geo, mat, box }, ri) => {
+    geo.translate(0, -box.min.y, 0).scale(1 / tall, 1 / tall, 1 / tall);
+    const mine = subset.filter((_, i) => i % roses.length === ri);
+    const m = new THREE.InstancedMesh(geo, sway(mat.clone()), mine.length);
+    mine.forEach((s, i) => m.setMatrixAt(i, s));
+    m.instanceMatrix.needsUpdate = true;
+    // castShadow off: 4000 x 10k tris through the shadow pass is the single
+    // biggest cost here, and a rose's own cast shadow barely reads in the field.
+    m.castShadow = false;
+    m.userData.full = mine.length;         // applyQuality thins from this
+    m.visible = false;                     // applyFlowerStyle turns the right set on
+    scene.add(m);
+    hqFlowers.push(m);
+  });
+}
+
+// --- classic procedural roses ---------------------------------------------
+// The original hand-built rose: three whorls of curled petals on a bud, a thin
+// stem, two leaves. Kept as a third selectable style, built from the same spots
+// as the other two so switching never moves a plant. petalTex/leafTex/makePetalGeo
+// still live above (the drifting petals use them).
+const bloomGeo = (() => {
+  const base = makePetalGeo();
+  const parts = [];
+  const whorls = [[6, 0.062, 0.115, 1.15], [5, 0.040, 0.090, 0.80], [4, 0.020, 0.065, 0.40]];
+  for (const [n, radius, scale, pitch] of whorls) {
+    for (let i = 0; i < n; i++) {
+      const g = base.clone().scale(scale, scale, scale);
+      g.rotateX(pitch); g.translate(0, 0, radius); g.rotateY((i / n) * Math.PI * 2 + n * 0.7);
+      parts.push(g);
+    }
+  }
+  const bud = new THREE.ConeGeometry(0.028, 0.075, 6); bud.translate(0, 0.035, 0); parts.push(bud);
+  const sepal = new THREE.ConeGeometry(0.07, 0.06, 6); sepal.rotateX(Math.PI); parts.push(sepal);
+  return mergeGeometries(parts);
+})();
+const stemGeo = new THREE.CylinderGeometry(0.018, 0.03, 1, 5); stemGeo.translate(0, 0.5, 0);
+const leafGeo = (() => {
+  const g = new THREE.PlaneGeometry(0.16, 0.3, 3, 4);
+  const a = g.attributes.position;
+  for (let i = 0; i < a.count; i++) {
+    const x = a.getX(i), y = a.getY(i), v = (y + 0.15) / 0.3;
+    a.setXYZ(i, x * Math.sin(v * Math.PI * 0.95), y, -Math.abs(x) * 0.35);
+  }
+  g.rotateX(-1.15); g.translate(0, 0, 0.12); g.computeVertexNormals();
+  return g;
+})();
+
+const stems = new THREE.InstancedMesh(stemGeo,
+  sway(new THREE.MeshStandardMaterial({ color: 0x2e6b21, roughness: 0.85 })), placed);
+const blooms = new THREE.InstancedMesh(bloomGeo,
+  sway(new THREE.MeshStandardMaterial({ map: petalTex, roughness: 0.62, side: THREE.DoubleSide })), placed);
+const leaves = new THREE.InstancedMesh(leafGeo,
+  sway(new THREE.MeshStandardMaterial({ map: leafTex, color: 0x4f9c30, roughness: 0.8, side: THREE.DoubleSide })), placed);
+const procFlowers = [stems, blooms, leaves];
+{
+  const pos = new THREE.Vector3(), rot = new THREE.Quaternion(), sc = new THREE.Vector3(), axis = new THREE.Vector3();
+  spots.forEach((mat, i) => {
+    mat.decompose(pos, rot, sc);
+    const h = sc.x;                                   // spots carry a uniform scale
+    axis.set(0, 1, 0).applyQuaternion(rot);           // the tilted stem's own up
+    m4.compose(pos, rot, scl.set(1, h, 1));           // thin stem, height only
+    stems.setMatrixAt(i, m4);
+    const bs = 0.85 + Math.random() * 0.6;
+    m4.compose(v3.copy(pos).addScaledVector(axis, h), rot, scl.set(bs, bs, bs));
+    blooms.setMatrixAt(i, m4);
+    blooms.setColorAt(i, color.setHex(PALETTE[i % PALETTE.length]));
+    m4.compose(v3.copy(pos).addScaledVector(axis, h * 0.5), rot, scl.set(1, 1, 1));
+    leaves.setMatrixAt(i, m4);
+  });
+  for (const m of procFlowers) {
+    m.castShadow = true;
+    m.userData.full = placed;
+    m.instanceMatrix.needsUpdate = true;
+    m.visible = false;
+    scene.add(m);
+  }
+  blooms.instanceColor.needsUpdate = true;
+}
+
+// --- flower style switch --------------------------------------------------
+// Three looks over the identical placements, cycled by the Flores button and
+// independent of the quality preset. Detailed roses only exist off the phone
+// build, so filter empties out and the switch degrades to two styles there.
+const flowerSets = [
+  { name: 'Rosas detalladas', meshes: hqFlowers },
+  { name: 'Flores low-poly',  meshes: flowers },
+  { name: 'Rosas clásicas',   meshes: procFlowers }
+].filter((s) => s.meshes.length);
+let flowerStyle = 0;
+const applyFlowerStyle = () => {
+  flowerSets.forEach((s, i) => { for (const m of s.meshes) m.visible = i === flowerStyle; });
+};
+// Shared by the Flores button and the F key, so both advance the style and keep
+// the button label in sync. The button assigns itself to flowerBtnEl on build.
+let flowerBtnEl = null;
+const cycleFlowers = () => {
+  flowerStyle = (flowerStyle + 1) % flowerSets.length;
+  applyFlowerStyle();
+  if (flowerBtnEl) flowerBtnEl.textContent = flowerSets[flowerStyle].name;
+};
+
 // --- drifting petals ------------------------------------------------------
 // Real petal shapes that tumble as they fall, recycled inside a box that
 // follows the player so the air always looks full without simulating the map.
@@ -795,6 +930,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyB') breathing.toggle();
   if (e.code === 'KeyR') pmr.toggle();
   if (e.code === 'KeyC') calm.toggle();
+  if (e.code === 'KeyF') cycleFlowers();   // cycle flower style, same as the Flores button
   // Isolation switches for the atmosphere layers. Turning them off one at a
   // time is the only reliable way to see which one is washing out the frame.
   if (e.code === 'Digit1') scene.fog = scene.fog ? null : sceneFog;
@@ -985,8 +1121,10 @@ const applyQuality = () => {
   // Instances are placed in random order, so trimming the count just thins the
   // field out evenly. No geometry is rebuilt. The ratio is applied per mesh
   // because each colour variant holds its own slice of the field.
+  // Thin whichever style is showing, so the light preset stays cheap no matter
+  // which flowers the Flores button has selected.
   const keep = lowSpec ? Math.min(1, 2200 / placed) : 1;
-  for (const m of flowers) m.count = Math.round(m.userData.full * keep);
+  for (const m of [...flowers, ...hqFlowers, ...procFlowers]) m.count = Math.round(m.userData.full * keep);
   petals.count = lowSpec ? 120 : FALL_COUNT;
 
   // High definition swaps in normal maps and drops the crude bumpMap so the two
@@ -1018,9 +1156,13 @@ const applyQuality = () => {
     applyQuality();
     b.textContent = lowSpec ? 'Calidad' : 'Rendimiento';
   }];
+  // Label shows the current style; clicking advances to the next one. The shared
+  // cycleFlowers keeps button and F key in step.
+  const flowersToggle = [flowerSets[flowerStyle].name, () => cycleFlowers()];
   for (const [text, fn] of [['Respirar', () => breathing.toggle()],
                             ['Relajar', () => pmr.toggle()],
                             ['Calmar la ira', () => calm.toggle()],
+                            flowersToggle,
                             quality]) {
     const b = document.createElement('button');
     b.textContent = lowSpec && text === 'Rendimiento' ? 'Calidad' : text;
@@ -1031,11 +1173,13 @@ const applyQuality = () => {
     });
     // pointerup fires for both mouse and finger, and beats the 300ms tap delay
     b.addEventListener('pointerup', (e) => { e.stopPropagation(); fn(b); });
+    if (fn === flowersToggle[1]) flowerBtnEl = b;   // let cycleFlowers relabel it
     bar.appendChild(b);
   }
   document.body.appendChild(bar);
 }
 applyQuality();
+applyFlowerStyle();   // reveal the default style; applyQuality no longer touches visibility
 
 // --- touch and gamepad ----------------------------------------------------
 // Both feed the same pad object the movement code reads, so keyboard, thumb
