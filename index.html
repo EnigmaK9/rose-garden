@@ -141,6 +141,55 @@ const paint = (size, draw, repeat = 1) => {
   return t;
 };
 
+// Derive a tangent-space normal map from a painted texture's brightness. Only
+// used in high definition: bumpMap fakes relief from luminance, but a real
+// normal map gives the low raking sun proper facets to catch, which is where
+// most of the flat look comes from. Sizes are powers of two, so `& (s-1)` wraps
+// the sampling seamlessly at the edges.
+const heightToNormal = (srcTex, strength = 2) => {
+  const img = srcTex.image, s = img.width;
+  const sd = img.getContext('2d').getImageData(0, 0, s, s).data;
+  const lum = (x, y) => {
+    const i = ((y & (s - 1)) * s + (x & (s - 1))) * 4;
+    return (sd[i] * 0.299 + sd[i + 1] * 0.587 + sd[i + 2] * 0.114) / 255;
+  };
+  const out = document.createElement('canvas');
+  out.width = out.height = s;
+  const ctx = out.getContext('2d');
+  const od = ctx.createImageData(s, s);
+  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+    const dx = (lum(x - 1, y) - lum(x + 1, y)) * strength;
+    const dy = (lum(x, y - 1) - lum(x, y + 1)) * strength;
+    const inv = 1 / Math.hypot(dx, dy, 1);
+    const o = (y * s + x) * 4;
+    od.data[o]     = (dx * inv * 0.5 + 0.5) * 255;
+    od.data[o + 1] = (dy * inv * 0.5 + 0.5) * 255;
+    od.data[o + 2] = (inv * 0.5 + 0.5) * 255;
+    od.data[o + 3] = 255;
+  }
+  ctx.putImageData(od, 0, 0);
+  const t = new THREE.CanvasTexture(out);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.copy(srcTex.repeat);
+  t.anisotropy = srcTex.anisotropy;
+  return t;
+};
+
+// Materials that get a normal map in high definition. registerHD remembers each
+// one's original bumpScale so the light preset can restore the cheaper look.
+const hdMats = [];
+const registerHD = (mat, scale = 1) => {
+  mat.userData.bump = mat.bumpScale;
+  hdMats.push({ mat, scale, normalMap: null });
+  return mat;
+};
+let hdBuilt = false;
+const buildHD = () => {                                  // lazy: never runs on a phone that stays light
+  if (hdBuilt) return;
+  hdBuilt = true;
+  for (const e of hdMats) e.normalMap = heightToNormal(e.mat.map);
+};
+
 const grassTex = paint(512, (g, s) => {
   g.fillStyle = '#4b8a2c';
   g.fillRect(0, 0, s, s);
@@ -299,9 +348,9 @@ const groundGeo = new THREE.PlaneGeometry(WORLD * 5, WORLD * 5, GROUND_SEGMENTS,
   }
   groundGeo.computeVertexNormals();
 }
-const ground = new THREE.Mesh(groundGeo, new THREE.MeshStandardMaterial({
+const ground = new THREE.Mesh(groundGeo, registerHD(new THREE.MeshStandardMaterial({
   map: grassTex, bumpMap: grassTex, bumpScale: 0.4, color: 0xc2cd7e, roughness: 1
-}));
+}), 1.1));
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 scene.add(ground);
@@ -336,9 +385,9 @@ const pathPts = curve.getSpacedPoints(SAMPLES);
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
   g.computeVertexNormals();
-  const path = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
+  const path = new THREE.Mesh(g, registerHD(new THREE.MeshStandardMaterial({
     map: gravelTex, bumpMap: gravelTex, bumpScale: 0.5, roughness: 1
-  }));
+  }), 1.4));
   path.receiveShadow = true;
   scene.add(path);
 }
@@ -383,9 +432,9 @@ const treeGroup = new THREE.Group();
   };
   grow(new THREE.Vector3(0, 0, 0), yAxis.clone(), 9, 2.7, 4);
 
-  const trunk = new THREE.Mesh(mergeGeometries(branches), new THREE.MeshStandardMaterial({
+  const trunk = new THREE.Mesh(mergeGeometries(branches), registerHD(new THREE.MeshStandardMaterial({
     map: barkTex, bumpMap: barkTex, bumpScale: 0.6, roughness: 0.95, color: 0xa98a63
-  }));
+  }), 1.5));
   trunk.castShadow = true;
   trunk.receiveShadow = true;
   treeGroup.add(trunk);
@@ -410,9 +459,9 @@ const treeGroup = new THREE.Group();
   blob(new THREE.Vector3(-6, 18.5, 4), 6.5);
   blob(new THREE.Vector3(7, 19, -3), 6.5);
 
-  const canopy = new THREE.Mesh(mergeGeometries(blobs), new THREE.MeshStandardMaterial({
+  const canopy = new THREE.Mesh(mergeGeometries(blobs), registerHD(new THREE.MeshStandardMaterial({
     map: leafTex, bumpMap: leafTex, bumpScale: 0.5, roughness: 0.9, color: 0xa8dd7a
-  }));
+  }), 0.9));
   canopy.castShadow = true;
   canopy.receiveShadow = true;
   treeGroup.add(canopy);
@@ -934,8 +983,19 @@ const applyQuality = () => {
   for (const m of flowers) m.count = Math.round(m.userData.full * keep);
   petals.count = lowSpec ? 120 : FALL_COUNT;
 
+  // High definition swaps in normal maps and drops the crude bumpMap so the two
+  // don't stack; the light preset keeps the cheap bump. Building is deferred to
+  // the first time HD is actually asked for.
+  if (!lowSpec) buildHD();
+  for (const e of hdMats) {
+    e.mat.normalMap = lowSpec ? null : e.normalMap;
+    e.mat.bumpScale = lowSpec ? e.mat.userData.bump : 0;
+    if (e.normalMap) e.mat.normalScale.set(e.scale, e.scale);
+  }
+
   // Turning the shadow map on or off changes the shaders, so every material
-  // that takes part has to be recompiled.
+  // that takes part has to be recompiled. The normal-map swap above needs the
+  // same recompile, so this single traverse covers both.
   scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
 };
 
