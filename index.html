@@ -105,6 +105,10 @@ const FALL_COUNT = isTouch ? 120 : 500;
 const PATH_HALF_WIDTH = 2.4;
 const HILL_H = 15, HILL_R = 46;
 const heightAt = (x, z) => HILL_H * Math.exp(-(x * x + z * z) / (2 * HILL_R * HILL_R));
+// The ground mesh adds this ripple on top of the hill. Anything that sits on the
+// surface — flowers, path — has to sample groundAt, not heightAt, or it plants
+// itself into the raw hill and the ripple buries or floats it by up to 0.5m.
+const groundAt = (x, z) => heightAt(x, z) + Math.sin(x * 0.09) * Math.cos(z * 0.11) * 0.5;
 
 const renderer = new THREE.WebGLRenderer({ antialias: !isTouch, powerPreference: 'high-performance' });
 renderer.setPixelRatio(isTouch ? 1 : Math.min(devicePixelRatio, 2));
@@ -344,7 +348,7 @@ const groundGeo = new THREE.PlaneGeometry(WORLD * 5, WORLD * 5, GROUND_SEGMENTS,
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), z = -p.getY(i);
     // ponytail: hill plus a cheap ripple. Swap for real noise if the terrain grows.
-    p.setZ(i, heightAt(x, z) + Math.sin(x * 0.09) * Math.cos(z * 0.11) * 0.5);
+    p.setZ(i, groundAt(x, z));
   }
   groundGeo.computeVertexNormals();
 }
@@ -373,7 +377,7 @@ const pathPts = curve.getSpacedPoints(SAMPLES);
     const t = curve.getTangent(i / SAMPLES);
     side.crossVectors(t, up).normalize().multiplyScalar(PATH_HALF_WIDTH);
     const ax = p.x - side.x, az = p.z - side.z, bx = p.x + side.x, bz = p.z + side.z;
-    pos.push(ax, heightAt(ax, az) + 0.06, az, bx, heightAt(bx, bz) + 0.06, bz);
+    pos.push(ax, groundAt(ax, az) + 0.06, az, bx, groundAt(bx, bz) + 0.06, bz);
     uv.push(0, i * 0.12, 1, i * 0.12);
     if (i < SAMPLES) {
       const a = i * 2;
@@ -632,7 +636,9 @@ while (spots.length < ROSE_COUNT && guard++ < ROSE_COUNT * 30) {
   const h = 0.55 + Math.random() * 0.8;
   const tilt = (Math.random() - 0.5) * 0.35;
   quat.setFromEuler(new THREE.Euler(tilt, Math.random() * Math.PI * 2, tilt * 0.5));
-  spots.push(m4.compose(v3.set(x, heightAt(x, z), z), quat, scl.setScalar(h)).clone());
+  // -0.02 sinks the very base of the stem just under the surface so it reads as
+  // planted, not balanced on the grass.
+  spots.push(m4.compose(v3.set(x, groundAt(x, z) - 0.02, z), quat, scl.setScalar(h)).clone());
 }
 const placed = spots.length;
 
