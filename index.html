@@ -42,6 +42,43 @@
     #hud div{padding:1rem;line-height:1.5;font-size:.85rem}
     #hud h1{font-size:1.4rem;margin:0 0 .4rem}
   }
+  /* Keybinds modal settings */
+  #keybinds-modal {
+    position: fixed; inset: 0; z-index: 30; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(0,0,0,.65); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    color: #fff; font-family: system-ui, sans-serif;
+  }
+  #keybinds-modal.open { display: flex; }
+  .keybinds-card {
+    background: rgba(20,28,24,0.95); border: 1px solid rgba(255,255,255,0.25);
+    border-radius: 1.25rem; padding: 1.5rem; max-width: 32rem; width: 90vw;
+    max-height: 85vh; overflow-y: auto; box-shadow: 0 12px 40px rgba(0,0,0,0.6);
+  }
+  .keybinds-card h2 { margin: 0 0 0.4rem; font-size: 1.3rem; font-weight: 500; text-align: center; }
+  .keybinds-card p { margin: 0 0 1rem; font-size: 0.85rem; opacity: 0.8; text-align: center; }
+  .keybinds-grid { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 1.2rem; }
+  .keybind-row {
+    display: flex; align-items: center; justify-content: space-between;
+    background: rgba(255,255,255,0.06); padding: 0.5rem 0.8rem; border-radius: 0.6rem;
+    font-size: 0.85rem;
+  }
+  .keybind-actions { display: flex; gap: 0.4rem; }
+  .key-badge {
+    background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.3);
+    color: #fff; border-radius: 0.4rem; padding: 0.25rem 0.6rem; font-family: monospace;
+    font-size: 0.85rem; cursor: pointer; transition: all 0.15s; min-width: 2.2rem; text-align: center;
+  }
+  .key-badge:hover { background: rgba(255,255,255,0.25); border-color: rgba(255,255,255,0.5); }
+  .key-badge.binding { background: #e28743; border-color: #ffaa55; animation: kbPulse 1s infinite alternate; }
+  @keyframes kbPulse { 0% { opacity: 0.7; } 100% { opacity: 1; } }
+  .keybinds-footer { display: flex; justify-content: space-between; gap: 0.8rem; }
+  .keybinds-btn {
+    font: inherit; font-size: 0.85rem; color: #fff; padding: 0.5rem 1rem;
+    background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.3);
+    border-radius: 2rem; cursor: pointer; transition: background 0.15s;
+  }
+  .keybinds-btn:hover { background: rgba(255,255,255,0.22); }
 </style>
 </head>
 <body>
@@ -50,8 +87,7 @@
   <p>Haz clic para caminar</p>
   <small>
     WASD o flechas para moverte &middot; Espacio para saltar &middot; el mouse para mirar &middot; Shift para correr<br>
-    B respiración guiada &middot; R relajación progresiva &middot; C para calmar la ira<br>
-    F cambia el estilo de flores &middot; G modo gótico &middot; M silencia la música &middot; Esc para salir<br>
+    B respiración &middot; R relajación &middot; C calmar ira &middot; F flores &middot; G gótico &middot; K mapear controles &middot; M silenciar &middot; Esc salir<br>
     En móvil o tablet: joystick a la izquierda, botón SALTAR a la derecha, arrastra para mirar<br>
     Con mando: stick izquierdo para moverte, botón A para saltar, X respirar, Y relajarte, LB calmar la ira
   </small>
@@ -60,6 +96,18 @@
 <div id="rotate"><div><span>&#9634;</span>Gira el teléfono<br><small>El jardín se ve en horizontal</small></div></div>
 
 <div id="coach"><div id="coach-calm"></div><div id="coach-breath"></div><div id="coach-pmr"></div></div>
+
+<div id="keybinds-modal">
+  <div class="keybinds-card">
+    <h2>⚙️ Mapeo de Controles</h2>
+    <p>Haz clic en cualquier tecla para reasignarla. Presiona ESC para cerrar.</p>
+    <div id="keybinds-list" class="keybinds-grid"></div>
+    <div class="keybinds-footer">
+      <button class="keybinds-btn" id="keybinds-reset">Restablecer por defecto</button>
+      <button class="keybinds-btn" id="keybinds-close">Cerrar</button>
+    </div>
+  </div>
+</div>
 
 <!-- Browsers block autoplay, so playback starts on the click that locks the pointer. -->
 <audio id="ambience" src="audio/rose-garden.mp3" loop preload="auto"></audio>
@@ -1089,20 +1137,171 @@ const triggerJump = () => {
   }
 };
 
+const DEFAULT_KEY_MAP = {
+  moveFwd:   ['KeyW', 'ArrowUp'],
+  moveBack:  ['KeyS', 'ArrowDown'],
+  moveLeft:  ['KeyA', 'ArrowLeft'],
+  moveRight: ['KeyD', 'ArrowRight'],
+  jump:      ['Space'],
+  sprint:    ['ShiftLeft', 'ShiftRight'],
+  breath:    ['KeyB'],
+  pmr:       ['KeyR'],
+  calm:      ['KeyC'],
+  flowers:   ['KeyF'],
+  gothic:    ['KeyG'],
+  mute:      ['KeyM']
+};
+
+const ACTION_LABELS = {
+  moveFwd:   'Avanzar',
+  moveBack:  'Retroceder',
+  moveLeft:  'Mover Izquierda',
+  moveRight: 'Mover Derecha',
+  jump:      'Saltar',
+  sprint:    'Correr',
+  breath:    'Respiración Guiada',
+  pmr:       'Relajación Progresiva',
+  calm:      'Calmar la Ira',
+  flowers:   'Estilo de Flores',
+  gothic:    'Modo Gótico',
+  mute:      'Silenciar Música'
+};
+
+const loadKeyMap = () => {
+  try {
+    const saved = localStorage.getItem('rose_garden_keymap');
+    if (saved) return { ...DEFAULT_KEY_MAP, ...JSON.parse(saved) };
+  } catch (e) {}
+  return JSON.parse(JSON.stringify(DEFAULT_KEY_MAP));
+};
+
+let keyMap = loadKeyMap();
+const saveKeyMap = () => {
+  try {
+    localStorage.setItem('rose_garden_keymap', JSON.stringify(keyMap));
+  } catch (e) {}
+};
+
+const isKeyBound = (code, action) => (keyMap[action] || []).includes(code);
+const heldAction = (action) => (keyMap[action] || []).some((c) => keys.has(c));
+
+const formatKeyCode = (code) => {
+  if (!code) return '---';
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code === 'Space') return 'Espacio';
+  if (code === 'ArrowUp') return '↑';
+  if (code === 'ArrowDown') return '↓';
+  if (code === 'ArrowLeft') return '←';
+  if (code === 'ArrowRight') return '→';
+  if (code === 'ShiftLeft') return 'Shift (Izq)';
+  if (code === 'ShiftRight') return 'Shift (Der)';
+  if (code === 'ControlLeft') return 'Ctrl (Izq)';
+  if (code === 'ControlRight') return 'Ctrl (Der)';
+  if (code === 'AltLeft') return 'Alt (Izq)';
+  if (code === 'AltRight') return 'Alt (Der)';
+  return code;
+};
+
+let activeRebind = null; // { action, slot }
+const keybindsModal = document.getElementById('keybinds-modal');
+
+const renderKeybindsList = () => {
+  const container = document.getElementById('keybinds-list');
+  if (!container) return;
+  container.innerHTML = '';
+  for (const [action, label] of Object.entries(ACTION_LABELS)) {
+    const row = document.createElement('div');
+    row.className = 'keybind-row';
+    const nameEl = document.createElement('span');
+    nameEl.textContent = label;
+    row.appendChild(nameEl);
+
+    const actionsEl = document.createElement('div');
+    actionsEl.className = 'keybind-actions';
+
+    const keysArr = keyMap[action] || [];
+    for (let slot = 0; slot < Math.max(1, keysArr.length); slot++) {
+      const code = keysArr[slot];
+      const badge = document.createElement('button');
+      badge.type = 'button';
+      const isBinding = activeRebind && activeRebind.action === action && activeRebind.slot === slot;
+      badge.className = `key-badge${isBinding ? ' binding' : ''}`;
+      badge.textContent = isBinding ? '...' : formatKeyCode(code);
+
+      badge.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (activeRebind && activeRebind.action === action && activeRebind.slot === slot) {
+          activeRebind = null;
+        } else {
+          activeRebind = { action, slot };
+        }
+        renderKeybindsList();
+      });
+      actionsEl.appendChild(badge);
+    }
+    row.appendChild(actionsEl);
+    container.appendChild(row);
+  }
+};
+
+const toggleKeybindsModal = (show) => {
+  const isOpen = show !== undefined ? show : !keybindsModal.classList.contains('open');
+  if (isOpen) {
+    if (controls.isLocked) controls.unlock();
+    activeRebind = null;
+    renderKeybindsList();
+    keybindsModal.classList.add('open');
+  } else {
+    keybindsModal.classList.remove('open');
+    activeRebind = null;
+  }
+};
+
+document.getElementById('keybinds-close')?.addEventListener('click', () => toggleKeybindsModal(false));
+document.getElementById('keybinds-reset')?.addEventListener('click', () => {
+  keyMap = JSON.parse(JSON.stringify(DEFAULT_KEY_MAP));
+  saveKeyMap();
+  activeRebind = null;
+  renderKeybindsList();
+});
+
 const keys = new Set();
 addEventListener('keydown', (e) => {
-  if (e.code === 'Space') {
+  if (keybindsModal.classList.contains('open')) {
+    if (activeRebind) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code !== 'Escape') {
+        const { action, slot } = activeRebind;
+        const currentKeys = [...(keyMap[action] || [])];
+        currentKeys[slot] = e.code;
+        keyMap[action] = currentKeys;
+        saveKeyMap();
+      }
+      activeRebind = null;
+      renderKeybindsList();
+      return;
+    }
+    if (e.code === 'Escape' || e.code === 'KeyK') {
+      toggleKeybindsModal(false);
+      return;
+    }
+    return;
+  }
+
+  if (isKeyBound(e.code, 'jump')) {
     triggerJump();
     if (controls.isLocked) e.preventDefault();
   }
-  if (e.code === 'KeyM') ambience.muted = !ambience.muted;
-  if (e.code === 'KeyB') breathing.toggle();
-  if (e.code === 'KeyR') pmr.toggle();
-  if (e.code === 'KeyC') calm.toggle();
-  if (e.code === 'KeyF') cycleFlowers();   // cycle flower style, same as the Flores button
-  if (e.code === 'KeyG') gothic.toggle();
-  // Isolation switches for the atmosphere layers. Turning them off one at a
-  // time is the only reliable way to see which one is washing out the frame.
+  if (isKeyBound(e.code, 'mute')) ambience.muted = !ambience.muted;
+  if (isKeyBound(e.code, 'breath')) breathing.toggle();
+  if (isKeyBound(e.code, 'pmr')) pmr.toggle();
+  if (isKeyBound(e.code, 'calm')) calm.toggle();
+  if (isKeyBound(e.code, 'flowers')) cycleFlowers();
+  if (isKeyBound(e.code, 'gothic')) gothic.toggle();
+  if (e.code === 'KeyK') toggleKeybindsModal(true);
+
   if (e.code === 'Digit1') scene.fog = scene.fog ? null : sceneFog;
   if (e.code === 'Digit2') bloomPass.enabled = !bloomPass.enabled;
   if (e.code === 'Digit3') shafts.visible = !shafts.visible;
@@ -1380,6 +1579,7 @@ const applyQuality = () => {
                             ['Relajar', () => pmr.toggle()],
                             ['Calmar la ira', () => calm.toggle()],
                             ['Gótico', () => gothic.toggle()],
+                            ['Controles', () => toggleKeybindsModal(true)],
                             flowersToggle,
                             quality]) {
     const b = document.createElement('button');
@@ -1637,7 +1837,7 @@ renderer.setAnimationLoop(() => {
   pmr.update(dt);
   calm.update(dt);
 
-  if (held('Space')) triggerJump();
+  if (heldAction('jump')) triggerJump();
 
   if (!isGrounded || jumpOffsetY > 0 || jumpVelY !== 0) {
     jumpVelY -= GRAVITY * dt;
@@ -1653,10 +1853,10 @@ renderer.setAnimationLoop(() => {
   }
 
   if (controls.isLocked || pad.active || padMoved || !isGrounded) {
-    const running = held('ShiftLeft', 'ShiftRight') || pad.run;
+    const running = heldAction('sprint') || pad.run;
     const speed = (running ? 11 : 5) * dt;
-    const fwd = (held('KeyW', 'ArrowUp') ? 1 : 0) - (held('KeyS', 'ArrowDown') ? 1 : 0) + pad.fwd;
-    const strafe = (held('KeyD', 'ArrowRight') ? 1 : 0) - (held('KeyA', 'ArrowLeft') ? 1 : 0) + pad.strafe;
+    const fwd = (heldAction('moveFwd') ? 1 : 0) - (heldAction('moveBack') ? 1 : 0) + pad.fwd;
+    const strafe = (heldAction('moveRight') ? 1 : 0) - (heldAction('moveLeft') ? 1 : 0) + pad.strafe;
     if (fwd) controls.moveForward(THREE.MathUtils.clamp(fwd, -1, 1) * speed);
     if (strafe) controls.moveRight(THREE.MathUtils.clamp(strafe, -1, 1) * speed);
 
