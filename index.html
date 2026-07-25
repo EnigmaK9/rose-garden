@@ -49,11 +49,11 @@
   <h1>Jardín de Rosas</h1>
   <p>Haz clic para caminar</p>
   <small>
-    WASD o flechas para moverte &middot; el mouse para mirar &middot; Shift para correr<br>
+    WASD o flechas para moverte &middot; Espacio para saltar &middot; el mouse para mirar &middot; Shift para correr<br>
     B respiración guiada &middot; R relajación progresiva &middot; C para calmar la ira<br>
     F cambia el estilo de flores &middot; G modo gótico &middot; M silencia la música &middot; Esc para salir<br>
-    En móvil o tablet: el joystick de la izquierda te mueve, arrastra a la derecha para mirar<br>
-    Con mando: stick izquierdo para moverte, X respirar, Y relajarte, LB calmar la ira
+    En móvil o tablet: joystick a la izquierda, botón SALTAR a la derecha, arrastra para mirar<br>
+    Con mando: stick izquierdo para moverte, botón A para saltar, X respirar, Y relajarte, LB calmar la ira
   </small>
 </div></div>
 
@@ -1017,8 +1017,24 @@ hud.addEventListener('click', async () => {
 controls.addEventListener('lock', () => hud.classList.add('hidden'));
 controls.addEventListener('unlock', () => hud.classList.remove('hidden'));
 
+let jumpVelY = 0;
+let jumpOffsetY = 0;
+let isGrounded = true;
+const GRAVITY = 25;
+const JUMP_IMPULSE = 8.5;
+const triggerJump = () => {
+  if (isGrounded) {
+    jumpVelY = JUMP_IMPULSE;
+    isGrounded = false;
+  }
+};
+
 const keys = new Set();
 addEventListener('keydown', (e) => {
+  if (e.code === 'Space') {
+    triggerJump();
+    if (controls.isLocked) e.preventDefault();
+  }
   if (e.code === 'KeyM') ambience.muted = !ambience.muted;
   if (e.code === 'KeyB') breathing.toggle();
   if (e.code === 'KeyR') pmr.toggle();
@@ -1356,6 +1372,39 @@ if (isTouch) {
     boxShadow: '0 2px 12px rgba(0,0,0,.4)', opacity: 0, pointerEvents: 'none', transition: 'opacity .15s'
   });
 
+  const jumpBtn = style(document.createElement('div'), {
+    position: 'fixed', width: '64px', height: '64px', borderRadius: '50%', zIndex: 6,
+    bottom: 'calc(28px + env(safe-area-inset-bottom))',
+    right: 'calc(28px + env(safe-area-inset-right))',
+    background: 'radial-gradient(circle,rgba(255,255,255,.25),rgba(255,255,255,.08) 70%)',
+    border: '2px solid rgba(255,255,255,.35)',
+    boxShadow: '0 4px 16px rgba(0,0,0,.3)',
+    color: '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+    fontFamily: 'system-ui, sans-serif', fontSize: '.7rem', fontWeight: 'bold', letterSpacing: '.04em',
+    userSelect: 'none', webkitUserSelect: 'none', touchAction: 'none', cursor: 'pointer',
+    transition: 'transform .08s, background .15s'
+  });
+  jumpBtn.id = 'jump-btn';
+  jumpBtn.innerHTML = '<span style="font-size:1.1rem;line-height:1;margin-bottom:1px">&#9650;</span>SALTAR';
+
+  const pressJump = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    triggerJump();
+    jumpBtn.style.transform = 'scale(0.92)';
+    jumpBtn.style.background = 'radial-gradient(circle,rgba(255,255,255,.45),rgba(255,255,255,.18) 70%)';
+  };
+  const releaseJump = () => {
+    jumpBtn.style.transform = 'scale(1)';
+    jumpBtn.style.background = 'radial-gradient(circle,rgba(255,255,255,.25),rgba(255,255,255,.08) 70%)';
+  };
+
+  jumpBtn.addEventListener('touchstart', pressJump, { passive: false });
+  jumpBtn.addEventListener('touchend', releaseJump);
+  jumpBtn.addEventListener('touchcancel', releaseJump);
+  jumpBtn.addEventListener('mousedown', pressJump);
+  jumpBtn.addEventListener('mouseup', releaseJump);
+
   // Touch ids can legitimately be 0 on Android, so always compare with null.
   let moveId = null, lookId = null, lookPrev = null, cx = 0, cy = 0;
   const recenter = () => {
@@ -1399,7 +1448,7 @@ if (isTouch) {
     // reach the camera, which is what made a portrait phone feel like it was
     // being steered sideways.
     if (getComputedStyle(rotateEl).display !== 'none') return;
-    if (e.target.closest('button')) return;      // let the exercise buttons work
+    if (e.target.closest('button') || e.target.closest('#jump-btn')) return;      // let the exercise buttons and jump button work
     e.preventDefault();
     pad.active = true;
     for (const t of e.changedTouches) {
@@ -1465,7 +1514,10 @@ const gamepad = (dt) => {
     if (edge(p, BTN.X)) breathing.toggle();
     if (edge(p, BTN.Y)) pmr.toggle();
     if (edge(p, BTN.LB)) calm.toggle();
-    if (edge(p, BTN.A)) ambience.play().catch(() => {});
+    if (edge(p, BTN.A)) {
+      triggerJump();
+      ambience.play().catch(() => {});
+    }
     if (edge(p, BTN.B)) ambience.muted = !ambience.muted;
   }
 
@@ -1525,7 +1577,19 @@ renderer.setAnimationLoop(() => {
   pmr.update(dt);
   calm.update(dt);
 
-  if (controls.isLocked || pad.active || padMoved) {
+  if (held('Space')) triggerJump();
+
+  if (!isGrounded || jumpOffsetY > 0 || jumpVelY !== 0) {
+    jumpVelY -= GRAVITY * dt;
+    jumpOffsetY += jumpVelY * dt;
+    if (jumpOffsetY <= 0) {
+      jumpOffsetY = 0;
+      jumpVelY = 0;
+      isGrounded = true;
+    }
+  }
+
+  if (controls.isLocked || pad.active || padMoved || !isGrounded) {
     const running = held('ShiftLeft', 'ShiftRight') || pad.run;
     const speed = (running ? 11 : 5) * dt;
     const fwd = (held('KeyW', 'ArrowUp') ? 1 : 0) - (held('KeyS', 'ArrowDown') ? 1 : 0) + pad.fwd;
@@ -1539,8 +1603,9 @@ renderer.setAnimationLoop(() => {
     p.z = THREE.MathUtils.clamp(p.z, -limit, limit);
     const d = Math.hypot(p.x, p.z);
     if (d < 4.5) { p.x *= 4.5 / d; p.z *= 4.5 / d; }
-    if (fwd || strafe) bob += dt * (running ? 13 : 8);
-    p.y = heightAt(p.x, p.z) + 1.65 + Math.sin(bob) * 0.055;
+    if (isGrounded && (fwd || strafe)) bob += dt * (running ? 13 : 8);
+    const headBobOffset = isGrounded ? Math.sin(bob) * 0.055 : 0;
+    p.y = heightAt(p.x, p.z) + 1.65 + jumpOffsetY + headBobOffset;
   }
 
   sky.position.copy(camera.position);
