@@ -51,7 +51,7 @@
   <small>
     WASD o flechas para moverte &middot; el mouse para mirar &middot; Shift para correr<br>
     B respiración guiada &middot; R relajación progresiva &middot; C para calmar la ira<br>
-    F cambia el estilo de flores &middot; M silencia la música &middot; Esc para salir<br>
+    F cambia el estilo de flores &middot; G modo gótico &middot; M silencia la música &middot; Esc para salir<br>
     En móvil o tablet: el joystick de la izquierda te mueve, arrastra a la derecha para mirar<br>
     Con mando: stick izquierdo para moverte, X respirar, Y relajarte, LB calmar la ira
   </small>
@@ -142,6 +142,12 @@ const paint = (size, draw, repeat = 1) => {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(repeat, repeat);
   t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  // A canvas holds sRGB pixels. Without this the renderer reads them as linear,
+  // skips the decode and every painted surface comes out pale and flat — which
+  // is why the grass looked washed next to the glTF flowers, whose textures the
+  // loader already tags. The few that double as bumpMap decode too; a bump
+  // ramp that is slightly non-linear is invisible next to the colour fix.
+  t.colorSpace = THREE.SRGBColorSpace;
   return t;
 };
 
@@ -329,7 +335,8 @@ sun.shadow.bias = -0.0006;
 Object.assign(sun.shadow.camera, { left: -80, right: 80, top: 80, bottom: -80 });
 sun.shadow.camera.updateProjectionMatrix();
 scene.add(sun);
-scene.add(new THREE.HemisphereLight(0xffdcae, 0x5d7a3a, 0.95));
+const hemi = new THREE.HemisphereLight(0xffdcae, 0x5d7a3a, 0.95);
+scene.add(hemi);
 
 const disc = new THREE.Mesh(
   new THREE.CircleGeometry(22, 32),
@@ -588,9 +595,25 @@ for (const { parts, box } of variants) {
 // One shared uniform for every flower material: they all bend on the same clock,
 // and the render loop then has a single value to write instead of one per part.
 const swayTime = { value: 0 };
+// Fresnel rim on every flower, off at zero. Gothic mode turns it up instead of
+// swapping materials, so it costs one uniform write and no recompile. Purple in
+// the shoulder, red right at the silhouette — the only way a black rose reads
+// as a rose and not as a hole in the frame.
+const rimGlow = { value: 0 };
 const sway = (mat) => {
   mat.onBeforeCompile = (s) => {
     s.uniforms.time = swayTime;
+    s.uniforms.rim = rimGlow;
+    // Injected after tone mapping so the reds stay saturated instead of being
+    // rolled off by ACES, but before the fog, so distant flowers still fade.
+    s.fragmentShader = 'uniform float rim;\n' + s.fragmentShader.replace(
+      '#include <fog_fragment>',
+      `if (rim > 0.0) {
+         float f = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 2.0);
+         gl_FragColor.rgb += mix(vec3(0.42, 0.10, 0.62), vec3(0.95, 0.09, 0.16), f) * f * rim;
+       }
+       #include <fog_fragment>`
+    );
     s.vertexShader = `uniform float time;
       const float HILL_H = ${HILL_H.toFixed(1)};
       const float HILL_R = ${HILL_R.toFixed(1)};
@@ -817,6 +840,75 @@ fall.forEach((_, i) => petals.setColorAt(i, color.setHex(PALETTE[i % PALETTE.len
 petals.instanceColor.needsUpdate = true;
 const euler = new THREE.Euler();
 
+// --- butterflies ----------------------------------------------------------
+// Two instances per butterfly, one wing each, sharing a body transform. The
+// left wing is the right one under a mirrored x scale, so a single geometry and
+// a single draw call cover the whole swarm.
+const BFLY_COUNT = isTouch ? 10 : 26, BFLY_SPAN = 24;
+const wingTex = paint(128, (g, s) => {
+  // Left transparent on purpose: alphaTest cuts the silhouette out of the quad.
+  g.fillStyle = '#fff';
+  g.beginPath();
+  g.moveTo(s * .05, s * .5);                              // hinge at the body
+  g.quadraticCurveTo(s * .55, s * .02, s * .97, s * .24);  // leading edge to the tip
+  g.quadraticCurveTo(s * .82, s * .56, s * .87, s * .8);   // outer margin
+  g.quadraticCurveTo(s * .48, s * 1.0, s * .09, s * .77);  // hindwing lobe
+  g.closePath();
+  g.fill();
+  g.save();
+  g.clip();                                               // keep the markings inside the wing
+  g.strokeStyle = 'rgba(45,22,10,.5)';
+  for (let i = 0; i < 6; i++) {                           // veins fanning from the hinge
+    g.lineWidth = 1.6;
+    g.beginPath();
+    g.moveTo(s * .06, s * .5);
+    g.lineTo(s * (.9 + Math.random() * .1), s * (.15 + i * .14));
+    g.stroke();
+  }
+  g.fillStyle = 'rgba(30,14,6,.85)';                      // dark band along the outer margin
+  g.beginPath();
+  g.moveTo(s, 0); g.lineTo(s, s); g.lineTo(s * .68, s * .92); g.quadraticCurveTo(s * .95, s * .5, s * .74, s * .1);
+  g.closePath();
+  g.fill();
+  for (let i = 0; i < 3; i++) {                           // eyespots
+    const x = s * (.55 + Math.random() * .25), y = s * (.3 + Math.random() * .45), r = s * .05;
+    g.fillStyle = 'rgba(25,12,5,.8)';
+    g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+    g.fillStyle = 'rgba(255,255,255,.9)';
+    g.beginPath(); g.arc(x, y, r * .4, 0, 7); g.fill();
+  }
+  g.restore();
+  g.strokeStyle = 'rgba(35,18,8,.75)';                    // outline so the cutout has a rim
+  g.lineWidth = 3;
+  g.stroke();
+});
+// Flat in XZ with the hinge at x = 0, so the wing swings around the body axis (z).
+const wingGeo = new THREE.PlaneGeometry(0.26, 0.2).rotateX(-Math.PI / 2).translate(0.13, 0, 0);
+const wings = new THREE.InstancedMesh(wingGeo, new THREE.MeshStandardMaterial({
+  map: wingTex, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.75
+}), BFLY_COUNT * 2);
+wings.frustumCulled = false;
+scene.add(wings);
+
+const BFLY_COLORS = [0xff9a2e, 0xffd85e, 0xf5f0e6, 0x6fa8ff, 0xff6f8f, 0xc08cff];
+const flies = Array.from({ length: BFLY_COUNT }, (_, i) => {
+  wings.setColorAt(i * 2, color.setHex(BFLY_COLORS[i % BFLY_COLORS.length]));
+  wings.setColorAt(i * 2 + 1, color);
+  return {
+    x: (Math.random() * 2 - 1) * BFLY_SPAN,
+    z: (Math.random() * 2 - 1) * BFLY_SPAN,
+    y: 0.6 + Math.random() * 2.4,        // above the ground, around flower height
+    a: Math.random() * Math.PI * 2,      // heading
+    speed: 0.9 + Math.random() * 1.1,
+    flap: 9 + Math.random() * 6,
+    phase: Math.random() * Math.PI * 2,
+    size: 0.75 + Math.random() * 0.6
+  };
+});
+wings.instanceColor.needsUpdate = true;
+const bodyQuat = new THREE.Quaternion(), flapQuat = new THREE.Quaternion();
+const Y_AXIS = new THREE.Vector3(0, 1, 0), Z_AXIS = new THREE.Vector3(0, 0, 1);
+
 // --- light shafts ---------------------------------------------------------
 // Fake god rays: additive cones aimed along the sun, fading out at the ground.
 // Cheap, and reads the same as volumetric light at this distance.
@@ -874,7 +966,7 @@ composer.addPass(new RenderPass(scene, camera));
 // itself passes the cutoff and the whole frame turns to milk.
 const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.25, 0.5, 0.85);
 composer.addPass(bloomPass);
-composer.addPass(new ShaderPass({
+const gradePass = new ShaderPass({
   uniforms: {
     tDiffuse: { value: null },
     warm: { value: new THREE.Color(1.06, 1.0, 0.9) }
@@ -889,7 +981,8 @@ composer.addPass(new ShaderPass({
       c *= 1.0 - v * v * 0.42;                             // vignette
       gl_FragColor = vec4(c, 1.0);
     }`
-}));
+});
+composer.addPass(gradePass);
 composer.addPass(new OutputPass());
 
 // --- first-person controls ------------------------------------------------
@@ -931,6 +1024,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyR') pmr.toggle();
   if (e.code === 'KeyC') calm.toggle();
   if (e.code === 'KeyF') cycleFlowers();   // cycle flower style, same as the Flores button
+  if (e.code === 'KeyG') gothic.toggle();
   // Isolation switches for the atmosphere layers. Turning them off one at a
   // time is the only reliable way to see which one is washing out the frame.
   if (e.code === 'Digit1') scene.fog = scene.fog ? null : sceneFog;
@@ -1103,6 +1197,52 @@ const calm = {
 // On-screen access to the three exercises. Always built, not just on touch
 // devices: a phone that reports no touch support would otherwise have no way
 // to reach them at all, since there is no keyboard.
+// --- gothic mode ----------------------------------------------------------
+// Repaint, not rebuild: every line below is a tint, an intensity or a fog, so
+// no geometry is re-instanced and switching back restores the exact values.
+// The grass keeps its texture and only loses saturation — a black ground reads
+// as a broken shader, not as a mood.
+const gothic = (() => {
+  const BLACK_ROSE = 0x1c1424, DEAD_LEAF = 0x25341c;
+  // Same material can back several instanced meshes, hence the Set.
+  const flowerMats = [...new Set([...flowers, ...hqFlowers, ...procFlowers].map((m) => m.material))];
+  const foliage = (m) => m.name === 'grass' || m === stems.material || m === leaves.material;
+  const swaps = [
+    ...flowerMats.map((m) => [m.color, foliage(m) ? DEAD_LEAF : BLACK_ROSE]),
+    [petals.material.color, BLACK_ROSE],
+    [wings.material.color, 0x3a3348],           // the butterflies turn into moths
+    [ground.material.color, 0x8a9a68],
+    [disc.material.color, 0xe3e8f7],            // the sun stands in for the moon
+    [sun.color, 0xa8bcdf],
+    [hemi.color, 0x5b5a7d],
+    [hemi.groundColor, 0x2a3324],
+    [sky.material.uniforms.top.value, 0x151530],
+    [sky.material.uniforms.bottom.value, 0x6b4a66]
+  ];
+  const saved = swaps.map(([c]) => c.getHex());
+  const warm = gradePass.uniforms.warm.value, warmSaved = warm.clone();
+  const sunI = sun.intensity, hemiI = hemi.intensity, exposure = renderer.toneMappingExposure;
+  const haze = new THREE.FogExp2(0x1e1a2c, 0.0045);
+  let on = false;
+  return {
+    get on() { return on; },
+    toggle() {
+      on = !on;
+      swaps.forEach(([c, hex], i) => c.setHex(on ? hex : saved[i]));
+      if (on) warm.setRGB(0.88, 0.88, 1.04); else warm.copy(warmSaved);
+      rimGlow.value = on ? 1 : 0;
+      sun.intensity = on ? 2.0 : sunI;
+      hemi.intensity = on ? 0.85 : hemiI;
+      renderer.toneMappingExposure = on ? 1.02 : exposure;
+      scene.fog = on ? haze : null;
+      // Golden god rays fight the moonlight, so they go with the daylight.
+      shafts.visible = !lowSpec && !on;
+      // Turning fog on or off changes the shaders, same as the quality preset.
+      scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
+    }
+  };
+})();
+
 // --- quality preset -------------------------------------------------------
 // Phones default to the light preset: they are the ones that struggle, and a
 // first impression at 8fps is worse than one without shadows.
@@ -1115,7 +1255,7 @@ const applyQuality = () => {
   composer.setSize(size.x, size.y);
   renderer.shadowMap.enabled = !lowSpec;
   bloomPass.enabled = !lowSpec;      // bloom costs several downsample passes
-  shafts.visible = !lowSpec;
+  shafts.visible = !lowSpec && !gothic.on;
   motes.visible = !lowSpec;
 
   // Instances are placed in random order, so trimming the count just thins the
@@ -1126,6 +1266,7 @@ const applyQuality = () => {
   const keep = lowSpec ? Math.min(1, 2200 / placed) : 1;
   for (const m of [...flowers, ...hqFlowers, ...procFlowers]) m.count = Math.round(m.userData.full * keep);
   petals.count = lowSpec ? 120 : FALL_COUNT;
+  wings.count = (lowSpec ? Math.min(BFLY_COUNT, 8) : BFLY_COUNT) * 2;   // whole butterflies only
 
   // High definition swaps in normal maps and drops the crude bumpMap so the two
   // don't stack; the light preset keeps the cheap bump. Building is deferred to
@@ -1162,6 +1303,7 @@ const applyQuality = () => {
   for (const [text, fn] of [['Respirar', () => breathing.toggle()],
                             ['Relajar', () => pmr.toggle()],
                             ['Calmar la ira', () => calm.toggle()],
+                            ['Gótico', () => gothic.toggle()],
                             flowersToggle,
                             quality]) {
     const b = document.createElement('button');
@@ -1427,6 +1569,30 @@ renderer.setAnimationLoop(() => {
     petals.setMatrixAt(i, m4);
   }
   petals.instanceMatrix.needsUpdate = true;
+
+  for (let i = 0; i < wings.count / 2; i++) {   // count drops in the light preset
+    const f = flies[i];
+    f.a += Math.sin(t * 0.5 + f.phase) * 1.3 * dt;        // lazy wander, never a straight line
+    f.x += Math.cos(f.a) * f.speed * dt;
+    f.z += Math.sin(f.a) * f.speed * dt;
+    // Same wrap as the petals: the swarm stays around the player without
+    // simulating butterflies on the far side of the garden.
+    if (Math.abs(f.x - cx) > BFLY_SPAN) f.x -= Math.sign(f.x - cx) * BFLY_SPAN * 2;
+    if (Math.abs(f.z - cz) > BFLY_SPAN) f.z -= Math.sign(f.z - cz) * BFLY_SPAN * 2;
+
+    // Wings sit above the horizontal at rest, and the body bobs with each beat.
+    const flap = Math.sin(t * f.flap + f.phase) * 0.95 + 0.3;
+    v3.set(f.x, groundAt(f.x, f.z) + f.y + Math.sin(t * f.flap) * 0.03 + Math.sin(t * 0.9 + f.phase) * 0.25, f.z);
+    bodyQuat.setFromAxisAngle(Y_AXIS, Math.PI / 2 - f.a);   // local +z faces the heading
+    for (const s of [1, -1]) {
+      // Mirroring x and negating the flap puts the left wing exactly opposite
+      // the right one; either alone leaves them beating out of phase.
+      quat.copy(bodyQuat).multiply(flapQuat.setFromAxisAngle(Z_AXIS, flap * s));
+      m4.compose(v3, quat, scl.set(f.size * s, f.size, f.size));
+      wings.setMatrixAt(i * 2 + (s > 0 ? 0 : 1), m4);
+    }
+  }
+  wings.instanceMatrix.needsUpdate = true;
 
   motes.position.set(cx, heightAt(cx, cz) + 6, cz);
   motes.rotation.y = t * 0.02;
