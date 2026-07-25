@@ -1001,6 +1001,7 @@ const rotateEl = document.getElementById('rotate');
 ambience.volume = 0.45;
 
 hud.addEventListener('click', async () => {
+  initAudio();
   // Pointer lock does not exist on phones and tablets, so hide the overlay
   // ourselves there and let the on-screen joystick take over.
   if (isTouch) {
@@ -1016,6 +1017,65 @@ hud.addEventListener('click', async () => {
 });
 controls.addEventListener('lock', () => hud.classList.add('hidden'));
 controls.addEventListener('unlock', () => hud.classList.remove('hidden'));
+
+let audioCtx = null;
+const initAudio = () => {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  if (audioCtx.state === 'suspended') {
+    audioCtx.resume().catch(() => {});
+  }
+};
+
+const playFootstep = (running = false) => {
+  if (ambience.muted) return;
+  initAudio();
+  if (!audioCtx || audioCtx.state !== 'running') return;
+
+  const now = audioCtx.currentTime;
+
+  // 1. Soft low-frequency footstep impact
+  const osc = audioCtx.createOscillator();
+  const oscGain = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(120 + Math.random() * 25, now);
+  osc.frequency.exponentialRampToValueAtTime(35, now + 0.08);
+  oscGain.gain.setValueAtTime(running ? 0.16 : 0.1, now);
+  oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+  osc.connect(oscGain);
+  oscGain.connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + 0.08);
+
+  // 2. Organic grass/gravel rustle
+  const dur = 0.075;
+  const bufferSize = Math.floor(audioCtx.sampleRate * dur);
+  const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < bufferSize; i++) {
+    data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.3));
+  }
+
+  const noise = audioCtx.createBufferSource();
+  noise.buffer = buffer;
+
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.frequency.setValueAtTime(1100 + Math.random() * 500, now);
+  filter.Q.setValueAtTime(1.4, now);
+
+  const noiseGain = audioCtx.createGain();
+  const vol = running ? 0.12 : 0.07;
+  noiseGain.gain.setValueAtTime(vol, now);
+  noiseGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+  noise.connect(filter);
+  filter.connect(noiseGain);
+  noiseGain.connect(audioCtx.destination);
+
+  noise.start(now);
+};
 
 let jumpVelY = 0;
 let jumpOffsetY = 0;
@@ -1583,6 +1643,9 @@ renderer.setAnimationLoop(() => {
     jumpVelY -= GRAVITY * dt;
     jumpOffsetY += jumpVelY * dt;
     if (jumpOffsetY <= 0) {
+      if (!isGrounded) {
+        playFootstep(true);   // landing impact sound
+      }
       jumpOffsetY = 0;
       jumpVelY = 0;
       isGrounded = true;
@@ -1603,7 +1666,13 @@ renderer.setAnimationLoop(() => {
     p.z = THREE.MathUtils.clamp(p.z, -limit, limit);
     const d = Math.hypot(p.x, p.z);
     if (d < 4.5) { p.x *= 4.5 / d; p.z *= 4.5 / d; }
-    if (isGrounded && (fwd || strafe)) bob += dt * (running ? 13 : 8);
+    if (isGrounded && (fwd || strafe)) {
+      const prevBob = bob;
+      bob += dt * (running ? 13 : 8);
+      if (Math.floor(bob / Math.PI) > Math.floor(prevBob / Math.PI)) {
+        playFootstep(running);
+      }
+    }
     const headBobOffset = isGrounded ? Math.sin(bob) * 0.055 : 0;
     p.y = heightAt(p.x, p.z) + 1.65 + jumpOffsetY + headBobOffset;
   }
