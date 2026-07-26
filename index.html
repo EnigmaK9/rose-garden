@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   Creation Date: 2026-07-20
-  Last Modified Date: 2026-07-20
+  Last Modified Date: 2026-07-26
   Description: First-person walkable rose garden on a hill, with a procedural tree and canvas-generated textures.
   Author: enigmak9
 -->
@@ -87,9 +87,9 @@
   <p>Haz clic para caminar</p>
   <small>
     WASD o flechas para moverte &middot; Espacio para saltar &middot; el mouse para mirar &middot; Shift para correr<br>
-    B respiración &middot; R relajación &middot; C calmar ira &middot; F flores &middot; G gótico &middot; K mapear controles &middot; M silenciar &middot; Esc salir<br>
+    B respiración &middot; R relajación &middot; C calmar ira &middot; F flores &middot; G gótico &middot; N nieve &middot; K mapear controles &middot; M silenciar &middot; Esc salir<br>
     En móvil o tablet: joystick a la izquierda, botón SALTAR a la derecha, arrastra para mirar<br>
-    Con mando: stick izquierdo para moverte, botón A para saltar, X respirar, Y relajarte, LB calmar la ira
+    Con mando: stick izquierdo para moverte, botón A para saltar, X respirar, Y relajarte, LB calmar la ira, RB nieve
   </small>
 </div></div>
 
@@ -316,6 +316,25 @@ const leafTex = paint(512, (g, s) => {
     g.restore();
   }
 }, 4);
+
+// Snow mode swaps this in for the grass. Repeated far coarser than the grass:
+// snow has no blade-sized detail, and a fine tile turns into visible moire.
+const snowTex = paint(512, (g, s) => {
+  g.fillStyle = '#eef4fc';
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 3500; i++) {                       // drifts and blue shade
+    g.fillStyle = `hsla(${202 + Math.random() * 24},${16 + Math.random() * 34}%,${80 + Math.random() * 18}%,.22)`;
+    g.beginPath();
+    g.arc(Math.random() * s, Math.random() * s, 5 + Math.random() * 26, 0, 7);
+    g.fill();
+  }
+  for (let i = 0; i < 7000; i++) {                       // ice crystals catching the light
+    g.fillStyle = `rgba(255,255,255,${.35 + Math.random() * .65})`;
+    g.beginPath();
+    g.arc(Math.random() * s, Math.random() * s, .5 + Math.random() * 1.4, 0, 7);
+    g.fill();
+  }
+}, 60);
 
 const petalTex = paint(256, (g, s) => {
   g.fillStyle = '#ffffff';
@@ -853,7 +872,10 @@ const flowerSets = [
 ].filter((s) => s.meshes.length);
 let flowerStyle = 0;
 const applyFlowerStyle = () => {
-  flowerSets.forEach((s, i) => { for (const m of s.meshes) m.visible = i === flowerStyle; });
+  // Snow buries the field: the whole point of that mode is the one rose left
+  // standing, and a pale tint cannot whiten flowers whose colour is baked into
+  // a texture — only hiding them reads as snow.
+  flowerSets.forEach((s, i) => { for (const m of s.meshes) m.visible = i === flowerStyle && !snow.on; });
 };
 // Shared by the Flores button and the F key, so both advance the style and keep
 // the button label in sync. The button assigns itself to flowerBtnEl on build.
@@ -1149,6 +1171,7 @@ const DEFAULT_KEY_MAP = {
   calm:      ['KeyC'],
   flowers:   ['KeyF'],
   gothic:    ['KeyG'],
+  snow:      ['KeyN'],
   mute:      ['KeyM']
 };
 
@@ -1164,6 +1187,7 @@ const ACTION_LABELS = {
   calm:      'Calmar la Ira',
   flowers:   'Estilo de Flores',
   gothic:    'Modo Gótico',
+  snow:      'Modo Nieve',
   mute:      'Silenciar Música'
 };
 
@@ -1300,6 +1324,7 @@ addEventListener('keydown', (e) => {
   if (isKeyBound(e.code, 'calm')) calm.toggle();
   if (isKeyBound(e.code, 'flowers')) cycleFlowers();
   if (isKeyBound(e.code, 'gothic')) gothic.toggle();
+  if (isKeyBound(e.code, 'snow')) snow.toggle();
   if (e.code === 'KeyK') toggleKeybindsModal(true);
 
   if (e.code === 'Digit1') scene.fog = scene.fog ? null : sceneFog;
@@ -1479,6 +1504,9 @@ const calm = {
 // as a broken shader, not as a mood.
 const gothic = (() => {
   const BLACK_ROSE = 0x1c1424, DEAD_LEAF = 0x25341c;
+  // Both modes repaint the same colours from the same saved originals, so with
+  // both on the second one to turn off restores the other one's values. One at
+  // a time instead.
   // Same material can back several instanced meshes, hence the Set.
   const flowerMats = [...new Set([...flowers, ...hqFlowers, ...procFlowers].map((m) => m.material))];
   const foliage = (m) => m.name === 'grass' || m === stems.material || m === leaves.material;
@@ -1502,6 +1530,7 @@ const gothic = (() => {
   return {
     get on() { return on; },
     toggle() {
+      if (!on && snow.on) snow.toggle();
       on = !on;
       swaps.forEach(([c, hex], i) => c.setHex(on ? hex : saved[i]));
       if (on) warm.setRGB(0.88, 0.88, 1.04); else warm.copy(warmSaved);
@@ -1513,6 +1542,99 @@ const gothic = (() => {
       // Golden god rays fight the moonlight, so they go with the daylight.
       shafts.visible = !lowSpec && !on;
       // Turning fog on or off changes the shaders, same as the quality preset.
+      scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
+    }
+  };
+})();
+
+// --- the one pink rose ----------------------------------------------------
+// A single detailed bloom left standing in the snow, a few steps ahead of where
+// the walk starts and in the line of sight toward the tree. Its own mesh, not an
+// instance: there is exactly one of it, and it is the point of the snow scene.
+// It does not get the sway shader — that reads the instance matrix, which a
+// plain mesh has not got.
+const loneRose = await (async () => {
+  const gltf = await loader.loadAsync('assets/flowers/hd/rozowa_roza.glb');
+  gltf.scene.updateMatrixWorld(true);
+  let geo, mat;
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    o.material.metalness = 0;               // photoscan PBR renders dark fully metallic
+    o.material.roughness = Math.min(o.material.roughness ?? 1, 0.8);
+    geo = o.geometry.clone().applyMatrix4(o.matrixWorld);
+    mat = o.material;
+  });
+  geo.computeBoundingBox();
+  const box = geo.boundingBox;
+  const k = 1.4 / (box.max.y - box.min.y);  // waist high, so the detail actually reads
+  geo.translate(0, -box.min.y, 0).scale(k, k, k);
+
+  const rose = new THREE.Mesh(geo, mat);
+  const rx = start.x * 0.82, rz = start.z * 0.82 + 2.4;
+  rose.position.set(rx, groundAt(rx, rz) - 0.03, rz);
+  rose.rotation.y = Math.atan2(-rx, -rz);   // the bloom faces whoever walks up from the path
+  rose.castShadow = true;
+  rose.visible = false;                     // snow mode is what puts it there
+  scene.add(rose);
+  return rose;
+})();
+
+// --- snow mode ------------------------------------------------------------
+// Same repaint approach as gothic mode: tints, intensities and a fog, no
+// geometry rebuilt. The ground is the one exception — a white tint over the
+// grass texture stays green, so the map itself is swapped for snow and put back
+// on the way out.
+const snow = (() => {
+  // The canopy comes off rather than turning white: its green is baked into the
+  // leaf texture, which a pale tint cannot lift, and the branch structure
+  // underneath already reads as a tree in winter.
+  const canopy = treeGroup.children.find((c) => c.material?.map === leafTex);
+  const trunkMat = treeGroup.children.find((c) => c.material?.map === barkTex).material;
+  const swaps = [
+    [trunkMat.color, 0x8e8a86],             // wet, cold bark
+    [petals.material.color, 0xffffff],
+    [ground.material.color, 0xffffff],      // the snow texture already carries the colour
+    [disc.material.color, 0xf4f9ff],        // a pale winter sun behind the overcast
+    [sun.color, 0xd6e6ff],
+    [hemi.color, 0xe8f1ff],
+    [hemi.groundColor, 0xc0cfdd],           // bounce off snow instead of off grass
+    [sky.material.uniforms.top.value, 0x7f97b3],
+    [sky.material.uniforms.bottom.value, 0xd8e1ea]
+  ];
+  const saved = swaps.map(([c]) => c.getHex());
+  const warm = gradePass.uniforms.warm.value, warmSaved = warm.clone();
+  const sunI = sun.intensity, hemiI = hemi.intensity, exposure = renderer.toneMappingExposure;
+  const grassMap = ground.material.map, petalMap = petals.material.map;
+  const blizzard = new THREE.FogExp2(0xd6e0eb, 0.0075);
+  // The drifting petals double as the snowfall: identical fall, flutter and
+  // recycling around the player. Only their colour and their map change, so
+  // there is no second particle system to run.
+  const repaintFall = (white) => {
+    for (let i = 0; i < FALL_COUNT; i++) petals.setColorAt(i, color.setHex(white ? 0xffffff : PALETTE[i % PALETTE.length]));
+    petals.instanceColor.needsUpdate = true;
+  };
+  let on = false;
+  return {
+    get on() { return on; },
+    toggle() {
+      if (!on && gothic.on) gothic.toggle();
+      on = !on;
+      swaps.forEach(([c, hex], i) => c.setHex(on ? hex : saved[i]));
+      if (on) warm.setRGB(0.95, 0.98, 1.07); else warm.copy(warmSaved);
+      ground.material.map = on ? snowTex : grassMap;
+      petals.material.map = on ? null : petalMap;   // petal veins are not on a snowflake
+      repaintFall(on);
+      sun.intensity = on ? 1.7 : sunI;
+      hemi.intensity = on ? 1.3 : hemiI;
+      renderer.toneMappingExposure = on ? 1.0 : exposure;
+      scene.fog = on ? blizzard : null;
+      shafts.visible = !lowSpec && !on && !gothic.on;
+      wings.visible = !on;                          // no butterflies in a blizzard
+      canopy.visible = !on;                         // the tree drops its leaves
+      loneRose.visible = on;
+      applyFlowerStyle();                           // hides or restores the field
+      // ponytail: the gravel path stays as it is. Reading it as swept clear
+      // costs nothing and beats reaching into the block that builds it.
       scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
     }
   };
@@ -1530,7 +1652,7 @@ const applyQuality = () => {
   composer.setSize(size.x, size.y);
   renderer.shadowMap.enabled = !lowSpec;
   bloomPass.enabled = !lowSpec;      // bloom costs several downsample passes
-  shafts.visible = !lowSpec && !gothic.on;
+  shafts.visible = !lowSpec && !gothic.on && !snow.on;
   motes.visible = !lowSpec;
 
   // Instances are placed in random order, so trimming the count just thins the
@@ -1579,6 +1701,7 @@ const applyQuality = () => {
                             ['Relajar', () => pmr.toggle()],
                             ['Calmar la ira', () => calm.toggle()],
                             ['Gótico', () => gothic.toggle()],
+                            ['Nieve', () => snow.toggle()],
                             ['Controles', () => toggleKeybindsModal(true)],
                             flowersToggle,
                             quality]) {
@@ -1745,7 +1868,7 @@ if (isTouch) {
 }
 
 // Standard gamepad mapping. Fight sticks may differ; sticks and D-pad both work.
-const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, L3: 10, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, L3: 10, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 const padPrev = {};
 const gamepad = (dt) => {
   const pads = [...(navigator.getGamepads?.() || [])].filter(Boolean);
@@ -1774,6 +1897,7 @@ const gamepad = (dt) => {
     if (edge(p, BTN.X)) breathing.toggle();
     if (edge(p, BTN.Y)) pmr.toggle();
     if (edge(p, BTN.LB)) calm.toggle();
+    if (edge(p, BTN.RB)) snow.toggle();
     if (edge(p, BTN.A)) {
       triggerJump();
       ambience.play().catch(() => {});
