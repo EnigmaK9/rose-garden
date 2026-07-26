@@ -248,19 +248,21 @@ const buildHD = () => {                                  // lazy: never runs on 
   for (const e of hdMats) e.normalMap = heightToNormal(e.mat.map);
 };
 
+// Lighter than a lawn looks on its own: this is what shows past the last row of
+// grass blades, and next to a lit blade a correctly dark ground reads as a hole.
 const grassTex = paint(512, (g, s) => {
-  g.fillStyle = '#4b8a2c';
+  g.fillStyle = '#7fb04e';
   g.fillRect(0, 0, s, s);
   for (let i = 0; i < 9000; i++) {                       // soil and shade mottling
     const r = Math.random() * 26 + 6;
-    g.fillStyle = `hsla(${86 + Math.random() * 26},${38 + Math.random() * 26}%,${18 + Math.random() * 26}%,.14)`;
+    g.fillStyle = `hsla(${86 + Math.random() * 26},${38 + Math.random() * 26}%,${34 + Math.random() * 26}%,.14)`;
     g.beginPath();
     g.arc(Math.random() * s, Math.random() * s, r, 0, 7);
     g.fill();
   }
   for (let i = 0; i < 14000; i++) {                      // blade strokes
     const x = Math.random() * s, y = Math.random() * s, len = 4 + Math.random() * 9;
-    g.strokeStyle = `hsla(${88 + Math.random() * 22},${44 + Math.random() * 30}%,${24 + Math.random() * 30}%,.5)`;
+    g.strokeStyle = `hsla(${88 + Math.random() * 22},${44 + Math.random() * 30}%,${40 + Math.random() * 30}%,.5)`;
     g.lineWidth = 1;
     g.beginPath();
     g.moveTo(x, y);
@@ -427,7 +429,9 @@ const groundGeo = new THREE.PlaneGeometry(WORLD * 5, WORLD * 5, GROUND_SEGMENTS,
   groundGeo.computeVertexNormals();
 }
 const ground = new THREE.Mesh(groundGeo, registerHD(new THREE.MeshStandardMaterial({
-  map: grassTex, bumpMap: grassTex, bumpScale: 0.4, color: 0xc2cd7e, roughness: 1
+  // Tinted to the average of the blades above it, so the ground the grass patch
+  // fades out onto reads as more of the same field rather than as bare dirt.
+  map: grassTex, bumpMap: grassTex, bumpScale: 0.4, color: 0xdce8b0, roughness: 1
 }), 1.1));
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
@@ -885,6 +889,150 @@ const cycleFlowers = () => {
   applyFlowerStyle();
   if (flowerBtnEl) flowerBtnEl.textContent = flowerSets[flowerStyle].name;
 };
+
+// --- grass blades ---------------------------------------------------------
+// A carpet of real blades over the painted ground texture, which on its own
+// goes flat as soon as you look down at your feet.
+//
+// The blades live in one square patch that follows the player instead of
+// covering the whole map: each instance carries a fixed offset inside the
+// patch, and the vertex shader wraps it to the nearest tile around the camera.
+// Nothing is re-placed on the CPU — the whole field costs one vec2 uniform per
+// frame — and blades shrink to nothing before they reach the patch edge, so the
+// tile the wrap jumps them to is never one you can see.
+const GRASS_COUNT = isTouch ? 16000 : 110000;
+const GRASS_SPAN = isTouch ? 13 : 22;      // half the patch, in metres
+const MASK_SPAN = 64;                      // world radius the path mask covers
+
+// Where the gravel path runs, grass does not. Rasterising the path polyline is
+// exact and takes 600 line segments; sampling distToPath per texel would be
+// tens of millions of distance tests. The grey stroke under the black one
+// leaves a margin of shorter blades instead of a shaved edge.
+const pathMask = paint(256, (g, s) => {
+  const k = s / (MASK_SPAN * 2);
+  g.fillStyle = '#fff';                    // white: grass grows at full height
+  g.fillRect(0, 0, s, s);
+  g.lineCap = g.lineJoin = 'round';
+  for (const [width, shade] of [[PATH_HALF_WIDTH + 1.5, '#909090'], [PATH_HALF_WIDTH + 0.3, '#000']]) {
+    g.strokeStyle = shade;
+    g.lineWidth = width * 2 * k;
+    g.beginPath();
+    pathPts.forEach((p, i) => {
+      const x = (p.x + MASK_SPAN) * k, y = (p.z + MASK_SPAN) * k;
+      if (i) g.lineTo(x, y); else g.moveTo(x, y);
+    });
+    g.stroke();
+  }
+});
+pathMask.wrapS = pathMask.wrapT = THREE.ClampToEdgeWrapping;   // no path beyond the mask
+pathMask.colorSpace = THREE.NoColorSpace;                      // a mask, not a colour
+pathMask.flipY = false;                                        // canvas row order is world +z
+
+// Unit height, tapering to a point, with a forward curve so a blade reads as a
+// blade from the side. Normals face up rather than sideways: side-on normals
+// under this low sun turn the field into dark slivers, up-facing ones catch the
+// same light as the ground and keep the carpet soft.
+const bladeGeo = (() => {
+  const g = new THREE.PlaneGeometry(0.05, 1, 1, 4);
+  const p = g.attributes.position;
+  const n = [];
+  for (let i = 0; i < p.count; i++) {
+    const v = p.getY(i) + 0.5;                        // 0 at the base, 1 at the tip
+    p.setX(i, p.getX(i) * (1 - v * 0.8));
+    p.setZ(i, v * v * 0.1);
+    n.push(0, 1, 0);
+  }
+  g.translate(0, 0.5, 0);                             // pivot at the root
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3));
+  // vColor is written in the shader below, but USE_COLOR still expects the
+  // attribute to exist.
+  g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(p.count * 3).fill(1), 3));
+  return g;
+})();
+
+const camXZ = { value: new THREE.Vector2() };
+const grass = new THREE.InstancedMesh(bladeGeo, new THREE.MeshStandardMaterial({
+  vertexColors: true, side: THREE.DoubleSide, roughness: 1
+}), GRASS_COUNT);
+grass.material.onBeforeCompile = (s) => {
+  s.uniforms.time = swayTime;              // one clock for the flowers and the grass
+  s.uniforms.camXZ = camXZ;
+  s.uniforms.pathMask = { value: pathMask };
+  // Both faces of a blade are lit as if facing up. Without this, DoubleSide
+  // flips the up-normal downward on every blade turned away from the camera and
+  // half the field comes out black.
+  s.fragmentShader = s.fragmentShader.replace(
+    '#include <normal_fragment_begin>',
+    '#include <normal_fragment_begin>\n  normal = normalize(vNormal);'
+  );
+  s.vertexShader = `uniform float time;
+    uniform vec2 camXZ;
+    uniform sampler2D pathMask;
+    const float SPAN = ${GRASS_SPAN.toFixed(1)};
+    const float HILL_H = ${HILL_H.toFixed(1)};
+    const float HILL_R = ${HILL_R.toFixed(1)};
+    float gHash(vec2 p){ return fract(sin(dot(p, vec2(41.7, 289.3))) * 43758.5453); }
+    // Has to match groundAt on the CPU, or the blades plant themselves into the
+    // terrain ripple or hover over it.
+    float groundY(vec2 p){
+      return HILL_H * exp(-dot(p, p) / (2.0 * HILL_R * HILL_R)) + sin(p.x * 0.09) * cos(p.y * 0.11) * 0.5;
+    }
+  ` + s.vertexShader.replace(
+    '#include <begin_vertex>',
+    `#include <begin_vertex>
+     // The instance matrix is a pure translation, so per-blade turn and height
+     // come from a hash here and world-space offsets can be added directly.
+     vec2 base = vec2(instanceMatrix[3][0], instanceMatrix[3][2]);
+     vec2 wrapped = base + 2.0 * SPAN * floor((camXZ - base) / (2.0 * SPAN) + 0.5);
+     // Square metric, not radial: fading on the circle pops blades in and out at
+     // the corners of the patch, which is where the wrap actually happens.
+     float edge = max(abs(wrapped.x - camXZ.x), abs(wrapped.y - camXZ.y));
+     float fade = 1.0 - smoothstep(SPAN * 0.55, SPAN * 0.98, edge);
+     float mask = texture2D(pathMask, wrapped / (2.0 * ${MASK_SPAN.toFixed(1)}) + 0.5).r;
+     float v = transformed.y;                          // unit-height geometry
+     float h = (0.30 + gHash(base) * 0.55) * fade * mask;
+
+     float a = gHash(base.yx + 3.1) * 6.2831;
+     float ca = cos(a), sa = sin(a);
+     transformed.xz = vec2(transformed.x * ca - transformed.z * sa,
+                           transformed.x * sa + transformed.z * ca);
+     transformed.y *= h;
+     transformed.xz *= 0.7 + gHash(base + 7.3) * 0.7;
+
+     // Two scales of wind: a slow gust rolling across the hill, and a shorter
+     // wave riding on it. Both keyed to world position, so the bands sweep the
+     // field instead of travelling with the player.
+     float gust = 0.55 + 0.45 * sin(dot(wrapped, vec2(0.045, 0.031)) - time * 0.5);
+     float wave = 0.35 + 0.65 * sin(dot(wrapped, vec2(0.23, 0.17)) - time * 1.7);
+     transformed.xz += vec2(0.86, 0.51) * (h * (0.12 + 0.42 * gust) * wave * v * v);
+
+     transformed.xz += wrapped - base;
+     transformed.y += groundY(wrapped) - 0.03;
+
+     // Dark at the root, dry and pale at the tip, with slow patches of green
+     // and straw across the field.
+     float straw = 0.5 + 0.5 * sin(wrapped.x * 0.068) * cos(wrapped.y * 0.053);
+     // Straw patches stay mild: the ground the patch fades onto has no matching
+     // variation, so a strong dry patch nearby reads as a colour seam.
+     vec3 tip = mix(vec3(0.15, 0.37, 0.05), vec3(0.28, 0.38, 0.10), straw * 0.4);
+     vColor = mix(vec3(0.05, 0.14, 0.03), tip, 0.2 + 0.8 * v);
+     // The pale bands rolling across the field in the wind: blades leaning out
+     // of the gust catch more light than the ones standing up in it.
+     vColor *= 0.88 + 0.2 * wave;`
+  );
+};
+{
+  const m = new THREE.Matrix4();
+  for (let i = 0; i < GRASS_COUNT; i++) {
+    m.makeTranslation((Math.random() * 2 - 1) * GRASS_SPAN, 0, (Math.random() * 2 - 1) * GRASS_SPAN);
+    grass.setMatrixAt(i, m);
+  }
+  grass.instanceMatrix.needsUpdate = true;
+}
+grass.frustumCulled = false;                // the patch is always around the camera
+grass.receiveShadow = true;                 // the tree's shadow crossing the field
+grass.userData.full = GRASS_COUNT;          // applyQuality thins from this
+scene.add(grass);
 
 // --- drifting petals ------------------------------------------------------
 // Real petal shapes that tumble as they fall, recycled inside a box that
@@ -1514,6 +1662,7 @@ const gothic = (() => {
     ...flowerMats.map((m) => [m.color, foliage(m) ? DEAD_LEAF : BLACK_ROSE]),
     [petals.material.color, BLACK_ROSE],
     [wings.material.color, 0x3a3348],           // the butterflies turn into moths
+    [grass.material.color, 0x77896a],           // multiplies the blades' own gradient down
     [ground.material.color, 0x8a9a68],
     [disc.material.color, 0xe3e8f7],            // the sun stands in for the moon
     [sun.color, 0xa8bcdf],
@@ -1631,6 +1780,7 @@ const snow = (() => {
       shafts.visible = !lowSpec && !on && !gothic.on;
       wings.visible = !on;                          // no butterflies in a blizzard
       canopy.visible = !on;                         // the tree drops its leaves
+      grass.visible = !on;                          // the lawn is under the snow
       loneRose.visible = on;
       applyFlowerStyle();                           // hides or restores the field
       // ponytail: the gravel path stays as it is. Reading it as swept clear
@@ -1662,6 +1812,8 @@ const applyQuality = () => {
   // which flowers the Flores button has selected.
   const keep = lowSpec ? Math.min(1, 2200 / placed) : 1;
   for (const m of [...flowers, ...hqFlowers, ...procFlowers]) m.count = Math.round(m.userData.full * keep);
+  // Offsets are random too, so a smaller count is an evenly thinner lawn.
+  grass.count = Math.round(grass.userData.full * (lowSpec ? 0.45 : 1));
   petals.count = lowSpec ? 120 : FALL_COUNT;
   wings.count = (lowSpec ? Math.min(BFLY_COUNT, 8) : BFLY_COUNT) * 2;   // whole butterflies only
 
@@ -2004,6 +2156,7 @@ renderer.setAnimationLoop(() => {
   sky.position.copy(camera.position);
 
   const cx = camera.position.x, cz = camera.position.z;
+  camXZ.value.set(cx, cz);                 // the whole grass patch follows on this
   for (let i = 0; i < petals.count; i++) {   // count drops in the light preset
     const f = fall[i];
     f.y -= f.speed * dt;
