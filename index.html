@@ -869,9 +869,12 @@ const procFlowers = [stems, blooms, leaves];
 // Three looks over the identical placements, cycled by the Flores button and
 // independent of the quality preset. Detailed roses only exist off the phone
 // build, so filter empties out and the switch degrades to two styles there.
+// The low-poly set leads because it is the default: nine variants, so the field
+// is not one flower repeated, and cheap enough that the phone build opens on the
+// same garden the desktop one does.
 const flowerSets = [
-  { name: 'Rosas detalladas', meshes: hqFlowers },
   { name: 'Flores low-poly',  meshes: flowers },
+  { name: 'Rosas detalladas', meshes: hqFlowers },
   { name: 'Rosas clásicas',   meshes: procFlowers }
 ].filter((s) => s.meshes.length);
 let flowerStyle = 0;
