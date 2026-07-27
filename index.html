@@ -321,22 +321,75 @@ const leafTex = paint(512, (g, s) => {
 
 // Snow mode swaps this in for the grass. Repeated far coarser than the grass:
 // snow has no blade-sized detail, and a fine tile turns into visible moire.
-const snowTex = paint(512, (g, s) => {
-  g.fillStyle = '#eef4fc';
+// Painted at twice the size of the other ground textures because it is the one
+// you walk on with nothing else on top of it — no blades, no flowers, no path
+// markings to hide a soft tile.
+const snowTex = paint(1024, (g, s) => {
+  // Anything bigger than a few pixels has to be drawn four times, once per
+  // corner it can spill into, or it gets clipped at the canvas edge and every
+  // tile boundary in the field shows up as a straight seam. The other ground
+  // textures get away without it because their marks are a few pixels long.
+  const wrapped = (draw) => {
+    for (const dx of [0, -s]) for (const dy of [0, -s]) {
+      g.save();
+      g.translate(dx, dy);
+      draw();
+      g.restore();
+    }
+  };
+
+  g.fillStyle = '#eaf1fb';
   g.fillRect(0, 0, s, s);
-  for (let i = 0; i < 3500; i++) {                       // drifts and blue shade
-    g.fillStyle = `hsla(${202 + Math.random() * 24},${16 + Math.random() * 34}%,${80 + Math.random() * 18}%,.22)`;
+
+  for (let i = 0; i < 900; i++) {                        // drifts, lit side and shaded side
+    const x = Math.random() * s, y = Math.random() * s, r = 28 + Math.random() * 90;
+    const grd = g.createLinearGradient(x - r, y - r, x + r, y + r);
+    grd.addColorStop(0, 'rgba(255,255,255,.5)');
+    grd.addColorStop(.5, 'rgba(255,255,255,0)');
+    grd.addColorStop(1, `hsla(${206 + Math.random() * 16},46%,72%,.26)`);
+    const rot = Math.random() * 7, ry = r * (.45 + Math.random() * .4);
+    wrapped(() => {
+      g.fillStyle = grd;
+      g.beginPath();
+      g.ellipse(x, y, r, ry, rot, 0, 7);
+      g.fill();
+    });
+  }
+
+  // Sastrugi: the fine ridges the wind combs into settled snow, all running
+  // roughly with it. Without them a snowfield is a flat white sheet.
+  for (let i = 0; i < 5200; i++) {
+    const x = Math.random() * s, y = Math.random() * s, len = 20 + Math.random() * 70;
+    const a = 0.42 + (Math.random() - .5) * 0.5;
+    const stroke = Math.random() < .5
+      ? `rgba(255,255,255,${.2 + Math.random() * .35})`
+      : `hsla(${208 + Math.random() * 14},44%,${76 + Math.random() * 12}%,${.12 + Math.random() * .22})`;
+    const w = .6 + Math.random() * 2.4, bow = (Math.random() - .5) * 14;
+    wrapped(() => {
+      g.strokeStyle = stroke;
+      g.lineWidth = w;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.quadraticCurveTo(x + Math.cos(a) * len * .5 + bow, y + Math.sin(a) * len * .5,
+                         x + Math.cos(a) * len, y + Math.sin(a) * len);
+      g.stroke();
+    });
+  }
+
+  for (let i = 0; i < 2600; i++) {                       // footprint-scale pocks and hollows
+    g.fillStyle = `hsla(${210 + Math.random() * 14},40%,${74 + Math.random() * 14}%,.14)`;
     g.beginPath();
-    g.arc(Math.random() * s, Math.random() * s, 5 + Math.random() * 26, 0, 7);
+    g.ellipse(Math.random() * s, Math.random() * s, 3 + Math.random() * 11, 2 + Math.random() * 7, Math.random() * 7, 0, 7);
     g.fill();
   }
-  for (let i = 0; i < 7000; i++) {                       // ice crystals catching the light
-    g.fillStyle = `rgba(255,255,255,${.35 + Math.random() * .65})`;
+
+  for (let i = 0; i < 26000; i++) {                      // ice crystals catching the light
+    g.fillStyle = `rgba(255,255,255,${.4 + Math.random() * .6})`;
     g.beginPath();
-    g.arc(Math.random() * s, Math.random() * s, .5 + Math.random() * 1.4, 0, 7);
+    g.arc(Math.random() * s, Math.random() * s, .4 + Math.random() * 1.3, 0, 7);
     g.fill();
   }
-}, 60);
+}, 46);
 
 const petalTex = paint(256, (g, s) => {
   g.fillStyle = '#ffffff';
@@ -760,7 +813,37 @@ variants.forEach(({ parts }, vi) => {
 // two sets by visibility, reusing the exact same placements so nothing shifts.
 const ROSE_HD_URLS = ['rozowa_roza', 'zolta_roza', 'biala_roza', 'fioletowa_roza', 'herbaciana_roza', 'rose']
   .map((n) => `assets/flowers/hd/${n}.glb`);
-const HD_FLOWERS = isTouch ? 0 : 4000;   // detailed instances shown in the high preset
+// Detailed instances shown in the high preset. Deliberately a small fraction of
+// the field: at ~10k triangles a plant, 4000 of them put 40M triangles through
+// the vertex stage every frame, which is what made this style unusable on a
+// laptop GPU. Seven hundred of them still read as a rose garden from the path,
+// and the light preset thins that again.
+const HD_FLOWERS = isTouch ? 0 : 700;
+
+// A 2048 baseColor map costs ~22MB of video memory once mipmapped, and these
+// roses carry nine of them between the field set and the lone snow rose — most
+// of a 1GB card before a single frame is drawn. Halved, they are 5.5MB each and
+// no different on screen at the size a rose actually occupies.
+const shrink = (tex, size = 1024) => {
+  const img = tex?.image;
+  if (!img?.width || img.width <= size) return tex;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  c.getContext('2d').drawImage(img, 0, 0, size, size);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = tex.colorSpace;
+  t.flipY = tex.flipY;                   // glTF authors UVs for an unflipped image
+  t.wrapS = tex.wrapS;
+  t.wrapT = tex.wrapT;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  tex.dispose();
+  return t;
+};
+const shrinkMaps = (mat) => {
+  for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) {
+    if (mat[k]) mat[k] = shrink(mat[k]);
+  }
+};
 
 const hqFlowers = [];
 if (HD_FLOWERS > 0) {
@@ -773,6 +856,7 @@ if (HD_FLOWERS > 0) {
       if (!o.isMesh) return;
       o.material.metalness = 0;            // photoscan PBR renders dark fully metallic
       o.material.roughness = Math.min(o.material.roughness ?? 1, 0.85);
+      shrinkMaps(o.material);
       geo = o.geometry.clone().applyMatrix4(o.matrixWorld);
       geo.computeBoundingBox();
       box.union(geo.boundingBox);
@@ -784,7 +868,14 @@ if (HD_FLOWERS > 0) {
   // All six stand ~0.5m; one shared factor to unit height keeps their relative
   // sizes, same as the Kenney set, so the h scale below reads as metres.
   const tall = Math.max(...roses.map((r) => r.box.max.y - r.box.min.y));
-  const subset = spots.slice(0, HD_FLOWERS);
+  // The few detailed plants there are go where they will actually be seen: the
+  // ones closest to the path. Taken at random off the top of the list instead,
+  // the same count scatters over 160 metres and the style reads as an empty
+  // field with a rose every so often. Along the path it reads as a rose garden,
+  // and the round-robin below still deals the six models out evenly.
+  const subset = [...spots]
+    .sort((a, b) => distToPath(a.elements[12], a.elements[14]) - distToPath(b.elements[12], b.elements[14]))
+    .slice(0, HD_FLOWERS);
   roses.forEach(({ geo, mat, box }, ri) => {
     geo.translate(0, -box.min.y, 0).scale(1 / tall, 1 / tall, 1 / tall);
     const mine = subset.filter((_, i) => i % roses.length === ri);
@@ -1060,6 +1151,82 @@ const fall = Array.from({ length: FALL_COUNT }, () => ({
 fall.forEach((_, i) => petals.setColorAt(i, color.setHex(PALETTE[i % PALETTE.length])));
 petals.instanceColor.needsUpdate = true;
 const euler = new THREE.Euler();
+
+// --- snowfall -------------------------------------------------------------
+// Points rather than instanced quads: a flake needs to face the camera and be
+// small, which is exactly what a point sprite is, and it costs one vertex each.
+// The fall, the flutter and the wrap around the player all happen in the vertex
+// shader off the same clock and camera uniform the grass uses, so the whole
+// snowfall is free on the CPU no matter how many flakes there are.
+const FLAKE_COUNT = isTouch ? 2600 : 7000;
+const FLAKE_SPAN = 30, FLAKE_TOP = 24;
+const flakeTex = paint(64, (g, s) => {
+  const c = s / 2;
+  const grd = g.createRadialGradient(c, c, 0, c, c, c);   // soft core, no hard rim
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  grd.addColorStop(.35, 'rgba(255,255,255,.85)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.beginPath();
+  g.arc(c, c, c, 0, 7);
+  g.fill();
+  g.strokeStyle = 'rgba(255,255,255,.5)';                  // six arms, barely there
+  g.lineWidth = 2;
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    g.beginPath();
+    g.moveTo(c, c);
+    g.lineTo(c + Math.cos(a) * c * .8, c + Math.sin(a) * c * .8);
+    g.stroke();
+  }
+});
+
+const snowfall = (() => {
+  const pos = new Float32Array(FLAKE_COUNT * 3);
+  for (let i = 0; i < FLAKE_COUNT; i++) {
+    pos[i * 3] = (Math.random() * 2 - 1) * FLAKE_SPAN;
+    pos[i * 3 + 1] = Math.random() * FLAKE_TOP;
+    pos[i * 3 + 2] = (Math.random() * 2 - 1) * FLAKE_SPAN;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const mat = new THREE.PointsMaterial({
+    map: flakeTex, size: 0.11, sizeAttenuation: true, transparent: true,
+    opacity: 0.95, depthWrite: false
+  });
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.time = swayTime;
+    s.uniforms.camXZ = camXZ;
+    s.vertexShader = `uniform float time;
+      uniform vec2 camXZ;
+      const float SPAN = ${FLAKE_SPAN.toFixed(1)};
+      const float TOP = ${FLAKE_TOP.toFixed(1)};
+      const float HILL_H = ${HILL_H.toFixed(1)};
+      const float HILL_R = ${HILL_R.toFixed(1)};
+      float fHash(vec2 p){ return fract(sin(dot(p, vec2(27.1, 311.7))) * 43758.5453); }
+      float groundY(vec2 p){
+        return HILL_H * exp(-dot(p, p) / (2.0 * HILL_R * HILL_R)) + sin(p.x * 0.09) * cos(p.y * 0.11) * 0.5;
+      }
+    ` + s.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+       float seed = fHash(transformed.xz);
+       // Each flake keeps its own fall speed and drift, so they never come down
+       // as a sheet. mod recycles it to the top without any bookkeeping.
+       float y = mod(transformed.y - time * (0.5 + seed * 0.8), TOP);
+       vec2 xz = transformed.xz
+               + vec2(sin(time * 0.45 + seed * 39.0), cos(time * 0.31 + seed * 27.0)) * (0.7 + seed * 1.4)
+               + vec2(0.35, 0.2) * time * 0.25;                  // carried by the wind
+       xz += 2.0 * SPAN * floor((camXZ - xz) / (2.0 * SPAN) + 0.5);
+       transformed = vec3(xz.x, groundY(xz) + y, xz.y);`
+    );
+  };
+  const p = new THREE.Points(geo, mat);
+  p.frustumCulled = false;                 // the column of flakes follows the camera
+  p.visible = false;                       // snow mode turns it on
+  scene.add(p);
+  return p;
+})();
 
 // --- butterflies ----------------------------------------------------------
 // Two instances per butterfly, one wing each, sharing a body transform. The
@@ -1713,6 +1880,7 @@ const loneRose = await (async () => {
     if (!o.isMesh) return;
     o.material.metalness = 0;               // photoscan PBR renders dark fully metallic
     o.material.roughness = Math.min(o.material.roughness ?? 1, 0.8);
+    shrinkMaps(o.material);                 // three 2048 maps on a single flower
     geo = o.geometry.clone().applyMatrix4(o.matrixWorld);
     mat = o.material;
   });
@@ -1744,7 +1912,6 @@ const snow = (() => {
   const trunkMat = treeGroup.children.find((c) => c.material?.map === barkTex).material;
   const swaps = [
     [trunkMat.color, 0x8e8a86],             // wet, cold bark
-    [petals.material.color, 0xffffff],
     [ground.material.color, 0xffffff],      // the snow texture already carries the colour
     [disc.material.color, 0xf4f9ff],        // a pale winter sun behind the overcast
     [sun.color, 0xd6e6ff],
@@ -1756,15 +1923,8 @@ const snow = (() => {
   const saved = swaps.map(([c]) => c.getHex());
   const warm = gradePass.uniforms.warm.value, warmSaved = warm.clone();
   const sunI = sun.intensity, hemiI = hemi.intensity, exposure = renderer.toneMappingExposure;
-  const grassMap = ground.material.map, petalMap = petals.material.map;
+  const grassMap = ground.material.map;
   const blizzard = new THREE.FogExp2(0xd6e0eb, 0.0075);
-  // The drifting petals double as the snowfall: identical fall, flutter and
-  // recycling around the player. Only their colour and their map change, so
-  // there is no second particle system to run.
-  const repaintFall = (white) => {
-    for (let i = 0; i < FALL_COUNT; i++) petals.setColorAt(i, color.setHex(white ? 0xffffff : PALETTE[i % PALETTE.length]));
-    petals.instanceColor.needsUpdate = true;
-  };
   let on = false;
   return {
     get on() { return on; },
@@ -1774,8 +1934,7 @@ const snow = (() => {
       swaps.forEach(([c, hex], i) => c.setHex(on ? hex : saved[i]));
       if (on) warm.setRGB(0.95, 0.98, 1.07); else warm.copy(warmSaved);
       ground.material.map = on ? snowTex : grassMap;
-      petals.material.map = on ? null : petalMap;   // petal veins are not on a snowflake
-      repaintFall(on);
+      groundRelief();                               // the ground's bumps follow its map
       sun.intensity = on ? 1.7 : sunI;
       hemi.intensity = on ? 1.3 : hemiI;
       renderer.toneMappingExposure = on ? 1.0 : exposure;
@@ -1784,6 +1943,8 @@ const snow = (() => {
       wings.visible = !on;                          // no butterflies in a blizzard
       canopy.visible = !on;                         // the tree drops its leaves
       grass.visible = !on;                          // the lawn is under the snow
+      petals.visible = !on;                         // rose petals are not falling in this
+      snowfall.visible = on;
       loneRose.visible = on;
       applyFlowerStyle();                           // hides or restores the field
       // ponytail: the gravel path stays as it is. Reading it as swept clear
@@ -1792,6 +1953,20 @@ const snow = (() => {
     }
   };
 })();
+
+// The ground's relief has to follow whichever map it is wearing. The high
+// preset zeroes bumpScale and leans entirely on the normal map, so leaving the
+// grass normals under the snow texture is the difference between a field of
+// drifts and a flat white sheet. Called by both the snow toggle and the quality
+// preset, since either can change the answer.
+let snowNormal = null;
+const groundRelief = () => {
+  const mat = ground.material;
+  if (snow.on && !lowSpec) snowNormal ??= heightToNormal(snowTex, 1.6);   // one-off, ~1MP
+  mat.bumpMap = snow.on ? snowTex : grassTex;
+  mat.normalMap = lowSpec ? null : (snow.on ? snowNormal : hdMats.find((e) => e.mat === mat)?.normalMap ?? null);
+  mat.needsUpdate = true;
+};
 
 // --- quality preset -------------------------------------------------------
 // Phones default to the light preset: they are the ones that struggle, and a
@@ -1829,6 +2004,7 @@ const applyQuality = () => {
     e.mat.bumpScale = lowSpec ? e.mat.userData.bump : 0;
     if (e.normalMap) e.mat.normalScale.set(e.scale, e.scale);
   }
+  groundRelief();                    // the loop above just put grass normals on the snow
 
   // Turning the shadow map on or off changes the shaders, so every material
   // that takes part has to be recompiled. The normal-map swap above needs the
