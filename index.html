@@ -2207,19 +2207,19 @@ const terror = (() => {
           const lift = Math.max(0, Math.cos(stepPhase)); // Foot lift during forward swing
 
           // 1. Hip rotates around Y: radial spread angle + swing stride
-          leg.hip.rotation.y = leg.baseAngle + swing * 0.24 * leg.side;
+          leg.hip.rotation.y = leg.baseAngle + swing * 0.22 * leg.side;
 
-          // 2. Coxa leans out horizontally
-          leg.coxaGroup.rotation.z = -leg.side * 0.95;
+          // 2. Coxa extends horizontally away from body
+          leg.coxaGroup.rotation.z = -leg.side * 1.05;
 
-          // 3. Femur arches UP into the air (raising peak when stepping forward)
-          const femurArch = 0.82 + lift * 0.32;
-          leg.femurGroup.rotation.z = leg.side * femurArch;
+          // 3. Femur arches UP into the air above the body
+          const femurArch = 0.95 + lift * 0.28;
+          leg.femurGroup.rotation.z = -leg.side * femurArch;
           leg.femurGroup.rotation.x = swing * 0.12;
 
-          // 4. Knee bends DOWN towards the ground firmly
-          const kneeDrop = 1.62 - lift * 0.28;
-          leg.knee.rotation.z = -leg.side * kneeDrop;
+          // 4. Knee bends DOWN towards the ground
+          const kneeDrop = 1.85 - lift * 0.25;
+          leg.knee.rotation.z = leg.side * kneeDrop;
           leg.knee.rotation.x = -swing * 0.08;
         }
 
