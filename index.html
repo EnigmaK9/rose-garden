@@ -87,7 +87,7 @@
   <p>Haz clic para caminar</p>
   <small>
     WASD o flechas para moverte &middot; Espacio para saltar &middot; el mouse para mirar &middot; Shift para correr<br>
-    B respiración &middot; R relajación &middot; C calmar ira &middot; F flores &middot; G gótico &middot; N nieve &middot; T terror &middot; K mapear controles &middot; M silenciar &middot; Esc salir<br>
+    B respiración &middot; R relajación &middot; C calmar ira &middot; F flores &middot; G gótico &middot; N nieve &middot; T terror &middot; H ocultar UI &middot; K mapear controles &middot; M silenciar &middot; Esc salir<br>
     En móvil o tablet: joystick a la izquierda, botón SALTAR a la derecha, arrastra para mirar<br>
     Con mando: stick izquierdo para moverte, botón A para saltar, X respirar, Y relajarte, LB calmar la ira, RB nieve
   </small>
@@ -1491,6 +1491,7 @@ const DEFAULT_KEY_MAP = {
   gothic:    ['KeyG'],
   snow:      ['KeyN'],
   terror:    ['KeyT'],
+  toggleUI:  ['KeyH'],
   mute:      ['KeyM']
 };
 
@@ -1508,6 +1509,7 @@ const ACTION_LABELS = {
   gothic:    'Modo Gótico',
   snow:      'Modo Nieve',
   terror:    'Modo Terror',
+  toggleUI:  'Ocultar / Mostrar UI',
   mute:      'Silenciar Música'
 };
 
@@ -1646,6 +1648,7 @@ addEventListener('keydown', (e) => {
   if (isKeyBound(e.code, 'gothic')) gothic.toggle();
   if (isKeyBound(e.code, 'snow')) snow.toggle();
   if (isKeyBound(e.code, 'terror')) terror.toggle();
+  if (isKeyBound(e.code, 'toggleUI')) toggleUI();
   if (e.code === 'KeyK') toggleKeybindsModal(true);
 
   if (e.code === 'Digit1') scene.fog = scene.fog ? null : sceneFog;
@@ -2290,8 +2293,24 @@ const applyQuality = () => {
   scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
 };
 
+let uiVisible = true;
+let topBarEl = null;
+let touchUiEls = [];
+
+const toggleUI = (show) => {
+  uiVisible = show !== undefined ? show : !uiVisible;
+  const displayVal = uiVisible ? '' : 'none';
+  if (topBarEl) topBarEl.style.display = displayVal;
+  const coachEl = document.getElementById('coach');
+  if (coachEl) coachEl.style.display = displayVal;
+  for (const el of touchUiEls) {
+    if (el) el.style.display = displayVal;
+  }
+};
+
 {
   const bar = document.createElement('div');
+  topBarEl = bar;
   Object.assign(bar.style, {
     position: 'fixed', zIndex: 6,
     top: 'calc(14px + env(safe-area-inset-top))',
@@ -2312,6 +2331,7 @@ const applyQuality = () => {
                             ['Gótico', () => gothic.toggle()],
                             ['Nieve', () => snow.toggle()],
                             ['Terror', () => terror.toggle()],
+                            ['Ocultar UI', () => toggleUI(false)],
                             ['Controles', () => toggleKeybindsModal(true)],
                             flowersToggle,
                             quality]) {
@@ -2379,6 +2399,7 @@ if (isTouch) {
   });
   jumpBtn.id = 'jump-btn';
   jumpBtn.innerHTML = '<span style="font-size:1.1rem;line-height:1;margin-bottom:1px">&#9650;</span>SALTAR';
+  touchUiEls.push(base, thumb, jumpBtn);
 
   const pressJump = (e) => {
     e.preventDefault();
