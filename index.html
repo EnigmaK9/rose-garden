@@ -87,7 +87,7 @@
   <p>Haz clic para caminar</p>
   <small>
     WASD o flechas para moverte &middot; Espacio para saltar &middot; el mouse para mirar &middot; Shift para correr<br>
-    B respiración &middot; R relajación &middot; C calmar ira &middot; F flores &middot; G gótico &middot; N nieve &middot; K mapear controles &middot; M silenciar &middot; Esc salir<br>
+    B respiración &middot; R relajación &middot; C calmar ira &middot; F flores &middot; G gótico &middot; N nieve &middot; T terror &middot; K mapear controles &middot; M silenciar &middot; Esc salir<br>
     En móvil o tablet: joystick a la izquierda, botón SALTAR a la derecha, arrastra para mirar<br>
     Con mando: stick izquierdo para moverte, botón A para saltar, X respirar, Y relajarte, LB calmar la ira, RB nieve
   </small>
@@ -1490,6 +1490,7 @@ const DEFAULT_KEY_MAP = {
   flowers:   ['KeyF'],
   gothic:    ['KeyG'],
   snow:      ['KeyN'],
+  terror:    ['KeyT'],
   mute:      ['KeyM']
 };
 
@@ -1506,6 +1507,7 @@ const ACTION_LABELS = {
   flowers:   'Estilo de Flores',
   gothic:    'Modo Gótico',
   snow:      'Modo Nieve',
+  terror:    'Modo Terror',
   mute:      'Silenciar Música'
 };
 
@@ -1643,6 +1645,7 @@ addEventListener('keydown', (e) => {
   if (isKeyBound(e.code, 'flowers')) cycleFlowers();
   if (isKeyBound(e.code, 'gothic')) gothic.toggle();
   if (isKeyBound(e.code, 'snow')) snow.toggle();
+  if (isKeyBound(e.code, 'terror')) terror.toggle();
   if (e.code === 'KeyK') toggleKeybindsModal(true);
 
   if (e.code === 'Digit1') scene.fog = scene.fog ? null : sceneFog;
@@ -1850,6 +1853,7 @@ const gothic = (() => {
     get on() { return on; },
     toggle() {
       if (!on && snow.on) snow.toggle();
+      if (!on && typeof terror !== 'undefined' && terror.on) terror.toggle();
       on = !on;
       swaps.forEach(([c, hex], i) => c.setHex(on ? hex : saved[i]));
       if (on) warm.setRGB(0.88, 0.88, 1.04); else warm.copy(warmSaved);
@@ -1930,6 +1934,7 @@ const snow = (() => {
     get on() { return on; },
     toggle() {
       if (!on && gothic.on) gothic.toggle();
+      if (!on && typeof terror !== 'undefined' && terror.on) terror.toggle();
       on = !on;
       swaps.forEach(([c, hex], i) => c.setHex(on ? hex : saved[i]));
       if (on) warm.setRGB(0.95, 0.98, 1.07); else warm.copy(warmSaved);
@@ -1939,7 +1944,7 @@ const snow = (() => {
       hemi.intensity = on ? 1.3 : hemiI;
       renderer.toneMappingExposure = on ? 1.0 : exposure;
       scene.fog = on ? blizzard : null;
-      shafts.visible = !lowSpec && !on && !gothic.on;
+      shafts.visible = !lowSpec && !on && !gothic.on && !terror.on;
       wings.visible = !on;                          // no butterflies in a blizzard
       canopy.visible = !on;                         // the tree drops its leaves
       grass.visible = !on;                          // the lawn is under the snow
@@ -1950,6 +1955,238 @@ const snow = (() => {
       // ponytail: the gravel path stays as it is. Reading it as swept clear
       // costs nothing and beats reaching into the block that builds it.
       scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
+    }
+  };
+})();
+
+// --- terror mode & giant spindly spiders ----------------------------------
+// Atmospheric monochrome horror: flat solid bright white sky, desaturated grey world,
+// thick cold grey fog, dead barren tree, and giant long-legged spiders roaming the hills.
+const createSpiders = () => {
+  const SPIDER_COUNT = isTouch ? 7 : 14;
+  const spidersGroup = new THREE.Group();
+  spidersGroup.visible = false;
+  scene.add(spidersGroup);
+
+  const spiderMat = new THREE.MeshStandardMaterial({
+    color: 0x121214,
+    roughness: 0.85,
+    metalness: 0.15
+  });
+
+  const spiders = [];
+
+  for (let i = 0; i < SPIDER_COUNT; i++) {
+    const root = new THREE.Group();
+
+    // Body (Abdomen + Cephalothorax)
+    const bodyGroup = new THREE.Group();
+    const abdomenGeo = new THREE.SphereGeometry(1.2, 12, 10);
+    abdomenGeo.scale(0.85, 0.75, 1.35);
+    const abdomen = new THREE.Mesh(abdomenGeo, spiderMat);
+    abdomen.position.set(0, 0, -0.6);
+    abdomen.castShadow = true;
+    bodyGroup.add(abdomen);
+
+    const thoraxGeo = new THREE.SphereGeometry(0.7, 10, 8);
+    thoraxGeo.scale(0.9, 0.7, 0.9);
+    const thorax = new THREE.Mesh(thoraxGeo, spiderMat);
+    thorax.position.set(0, -0.05, 0.65);
+    thorax.castShadow = true;
+    bodyGroup.add(thorax);
+
+    // Glowing dim grey-white eyes
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xeeeeee });
+    for (let e = -1; e <= 1; e += 2) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 6), eyeMat);
+      eye.position.set(e * 0.22, 0.15, 1.25);
+      bodyGroup.add(eye);
+      const eye2 = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), eyeMat);
+      eye2.position.set(e * 0.38, 0.08, 1.15);
+      bodyGroup.add(eye2);
+    }
+
+    root.add(bodyGroup);
+
+    // 8 Long spindly daddy-longlegs jointed legs
+    const legData = [];
+    const LEG_SEG_A = 5.2; // upper leg
+    const LEG_SEG_B = 6.4; // lower leg
+
+    const segAGeo = new THREE.CylinderGeometry(0.055, 0.085, LEG_SEG_A, 5);
+    segAGeo.translate(0, LEG_SEG_A / 2, 0);
+    const segBGeo = new THREE.CylinderGeometry(0.025, 0.055, LEG_SEG_B, 5);
+    segBGeo.translate(0, LEG_SEG_B / 2, 0);
+
+    for (let side = -1; side <= 1; side += 2) {
+      for (let j = 0; j < 4; j++) {
+        const attachZ = (j - 1.5) * 0.38;
+        const baseAngle = (side * Math.PI / 2) + (j - 1.5) * 0.32;
+
+        const hip = new THREE.Group();
+        hip.position.set(side * 0.5, 0, attachZ);
+
+        const upperLeg = new THREE.Mesh(segAGeo, spiderMat);
+        upperLeg.castShadow = true;
+        hip.add(upperLeg);
+
+        const knee = new THREE.Group();
+        knee.position.set(0, LEG_SEG_A, 0);
+
+        const lowerLeg = new THREE.Mesh(segBGeo, spiderMat);
+        lowerLeg.castShadow = true;
+        knee.add(lowerLeg);
+        hip.add(knee);
+
+        root.add(hip);
+
+        legData.push({
+          hip,
+          knee,
+          side,
+          index: j,
+          baseAngle,
+          phase: j * 0.85 + (side > 0 ? 0 : Math.PI)
+        });
+      }
+    }
+
+    const angle = (i / SPIDER_COUNT) * Math.PI * 2 + Math.random() * 0.5;
+    const dist = 18 + Math.random() * 48;
+    const x = Math.cos(angle) * dist;
+    const z = Math.sin(angle) * dist;
+    const scale = 0.75 + Math.random() * 0.6; // some are huge, some medium
+    root.scale.setScalar(scale);
+
+    spidersGroup.add(root);
+
+    spiders.push({
+      root,
+      bodyGroup,
+      legData,
+      x,
+      z,
+      targetX: x,
+      targetZ: z,
+      scale,
+      speed: 1.8 + Math.random() * 1.8,
+      heading: Math.random() * Math.PI * 2,
+      bodyHeight: 4.6 * scale,
+      walkTimer: Math.random() * 10
+    });
+  }
+
+  return { group: spidersGroup, list: spiders };
+};
+
+let spiderSystem = null;
+
+const terror = (() => {
+  const canopy = treeGroup.children.find((c) => c.material?.map === leafTex);
+  const trunkMat = treeGroup.children.find((c) => c.material?.map === barkTex).material;
+  const flowerMats = [...new Set([...flowers, ...hqFlowers, ...procFlowers].map((m) => m.material))];
+  const foliage = (m) => m.name === 'grass' || m === stems.material || m === leaves.material;
+
+  const swaps = [
+    ...flowerMats.map((m) => [m.color, foliage(m) ? 0x222222 : 0x0f0f11]),
+    [petals.material.color, 0x111113],
+    [trunkMat.color, 0x333336],
+    [ground.material.color, 0x6a6c70],
+    [grass.material.color, 0x484b50],
+    [disc.material.color, 0xffffff],
+    [sun.color, 0xc8cdd5],
+    [hemi.color, 0xa0a4ac],
+    [hemi.groundColor, 0x3b3d42],
+    [sky.material.uniforms.top.value, 0xf6f7f9],
+    [sky.material.uniforms.bottom.value, 0xe4e6eb]
+  ];
+  const saved = swaps.map(([c]) => c.getHex());
+  const warm = gradePass.uniforms.warm.value, warmSaved = warm.clone();
+  const sunI = sun.intensity, hemiI = hemi.intensity, exposure = renderer.toneMappingExposure;
+  const horrorFog = new THREE.FogExp2(0xccd0d8, 0.016);
+  let on = false;
+
+  return {
+    get on() { return on; },
+    toggle() {
+      spiderSystem ??= createSpiders();
+      if (!on && gothic.on) gothic.toggle();
+      if (!on && snow.on) snow.toggle();
+      on = !on;
+
+      swaps.forEach(([c, hex], i) => c.setHex(on ? hex : saved[i]));
+      // High contrast grayscale tone mapping in horror mode
+      if (on) warm.setRGB(0.75, 0.76, 0.80); else warm.copy(warmSaved);
+
+      sun.intensity = on ? 1.4 : sunI;
+      hemi.intensity = on ? 1.5 : hemiI;
+      renderer.toneMappingExposure = on ? 0.95 : exposure;
+      scene.fog = on ? horrorFog : null;
+
+      shafts.visible = !lowSpec && !on && !gothic.on && !snow.on;
+      wings.visible = !on;
+      canopy.visible = !on;                         // dead leafless winter horror tree
+      petals.visible = !on;
+      snowfall.visible = false;
+      loneRose.visible = false;
+      spiderSystem.group.visible = on;
+
+      scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
+    },
+    update(dt, t) {
+      if (!on || !spiderSystem) return;
+      const playerPos = camera.position;
+
+      for (const sp of spiderSystem.list) {
+        sp.walkTimer -= dt;
+        if (sp.walkTimer <= 0) {
+          sp.walkTimer = 3 + Math.random() * 5;
+          // Slowly stalk towards player area or patrol the bleak landscape
+          const towardPlayer = Math.random() < 0.45;
+          if (towardPlayer) {
+            const angleToPlayer = Math.atan2(playerPos.x - sp.x, playerPos.z - sp.z);
+            sp.heading = angleToPlayer + (Math.random() - 0.5) * 0.8;
+          } else {
+            sp.heading += (Math.random() - 0.5) * 1.5;
+          }
+        }
+
+        const moveDist = sp.speed * dt;
+        sp.x += Math.sin(sp.heading) * moveDist;
+        sp.z += Math.cos(sp.heading) * moveDist;
+
+        // Keep inside bounds
+        const d = Math.hypot(sp.x, sp.z);
+        if (d > WORLD * 0.7) {
+          sp.heading = Math.atan2(-sp.x, -sp.z);
+        }
+
+        const groundY = groundAt(sp.x, sp.z);
+        const bob = Math.sin(t * sp.speed * 3.5) * 0.25;
+        sp.root.position.set(sp.x, groundY + sp.bodyHeight + bob, sp.z);
+        sp.root.rotation.y = sp.heading;
+
+        // Animate creepy spindly leg joints
+        const walkCycle = t * sp.speed * 3.5;
+        for (const leg of sp.legData) {
+          const stepPhase = walkCycle + leg.phase;
+          const lift = Math.sin(stepPhase);
+          const reach = Math.cos(stepPhase);
+
+          // Hip sweeps forward/back and tilts
+          leg.hip.rotation.y = leg.baseAngle + reach * 0.28 * leg.side;
+          leg.hip.rotation.z = (leg.side * 0.45) - Math.max(0, lift) * 0.35 * leg.side;
+          leg.hip.rotation.x = -0.3 + reach * 0.15;
+
+          // Knee bends sharply downwards
+          leg.knee.rotation.z = (-leg.side * 1.4) + (lift * 0.25 * leg.side);
+          leg.knee.rotation.x = 0.2 + reach * 0.1;
+        }
+
+        // Body breathing / twitching
+        sp.bodyGroup.rotation.z = Math.sin(t * 2 + sp.x) * 0.06;
+        sp.bodyGroup.rotation.x = Math.cos(t * sp.speed * 3.5) * 0.08;
+      }
     }
   };
 })();
@@ -2033,6 +2270,7 @@ const applyQuality = () => {
                             ['Calmar la ira', () => calm.toggle()],
                             ['Gótico', () => gothic.toggle()],
                             ['Nieve', () => snow.toggle()],
+                            ['Terror', () => terror.toggle()],
                             ['Controles', () => toggleKeybindsModal(true)],
                             flowersToggle,
                             quality]) {
@@ -2291,6 +2529,7 @@ renderer.setAnimationLoop(() => {
   breathing.update(dt);
   pmr.update(dt);
   calm.update(dt);
+  terror.update(dt, t);
 
   if (heldAction('jump')) triggerJump();
 
