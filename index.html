@@ -1944,7 +1944,7 @@ const snow = (() => {
       hemi.intensity = on ? 1.3 : hemiI;
       renderer.toneMappingExposure = on ? 1.0 : exposure;
       scene.fog = on ? blizzard : null;
-      shafts.visible = !lowSpec && !on && !gothic.on && !terror.on;
+      shafts.visible = !lowSpec && !on && !gothic.on && !(typeof terror !== 'undefined' && terror.on);
       wings.visible = !on;                          // no butterflies in a blizzard
       canopy.visible = !on;                         // the tree drops its leaves
       grass.visible = !on;                          // the lawn is under the snow
@@ -2217,7 +2217,7 @@ const applyQuality = () => {
   composer.setSize(size.x, size.y);
   renderer.shadowMap.enabled = !lowSpec;
   bloomPass.enabled = !lowSpec;      // bloom costs several downsample passes
-  shafts.visible = !lowSpec && !gothic.on && !snow.on;
+  shafts.visible = !lowSpec && !gothic.on && !snow.on && !(typeof terror !== 'undefined' && terror.on);
   motes.visible = !lowSpec;
 
   // Instances are placed in random order, so trimming the count just thins the
