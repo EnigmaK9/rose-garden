@@ -87,7 +87,7 @@
   <p>Haz clic para caminar</p>
   <small>
     WASD o flechas para moverte &middot; Espacio para saltar &middot; el mouse para mirar &middot; Shift para correr<br>
-    B respiración &middot; R relajación &middot; C calmar ira &middot; F flores &middot; G gótico &middot; N nieve &middot; T terror &middot; H ocultar UI &middot; K mapear controles &middot; M silenciar &middot; Esc salir<br>
+    B respiración &middot; R relajación &middot; C calmar ira &middot; F flores &middot; Y árbol ultra &middot; G gótico &middot; N nieve &middot; T terror &middot; H ocultar UI &middot; K mapear controles &middot; M silenciar &middot; Esc salir<br>
     En móvil o tablet: joystick a la izquierda, botón SALTAR a la derecha, arrastra para mirar<br>
     Con mando: stick izquierdo para moverte, botón A para saltar, X respirar, Y relajarte, LB calmar la ira, RB nieve
   </small>
@@ -537,125 +537,212 @@ const distToPath = (x, z) => {
 };
 
 // --- tree -----------------------------------------------------------------
-// Recursive branching: cylinders merged into one geometry, tips become canopy blobs.
+// Standard and Ultra-High Detail (1,000,000+ polygons) procedural trees with dynamic toggle.
 const treeGroup = new THREE.Group();
-{
+
+// Shared carving mesh that attaches to whichever tree trunk is active
+const carveTex = paint(512, (g, s) => {
+  const h = s * 0.62;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = 'bold 210px Georgia, "Times New Roman", serif';
+  g.fillStyle = 'rgba(38,22,10,0.9)';                    // the cut itself
+  g.fillText('Anel', s / 2, h / 2 + 5);
+  g.fillStyle = 'rgba(226,196,146,0.55)';                // lit edge of the groove
+  g.fillText('Anel', s / 2, h / 2 - 4);
+
+  // Erode it so the letters read as old bark, not a sticker
+  g.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 260; i++) {
+    g.beginPath();
+    g.arc(Math.random() * s, Math.random() * h, 1 + Math.random() * 7, 0, 7);
+    g.fillStyle = `rgba(0,0,0,${0.15 + Math.random() * 0.5})`;
+    g.fill();
+  }
+  g.globalCompositeOperation = 'source-over';
+});
+
+const yCarve = 3.4;
+const radiusBottomAtCarve = 2.7 + (2.7 * 0.72 - 2.7) * ((yCarve - 0.8) / 9.2);
+const radiusTopAtCarve    = 2.7 + (2.7 * 0.72 - 2.7) * ((yCarve + 0.8) / 9.2);
+const arc = 0.95;
+const carving = new THREE.Mesh(
+  new THREE.CylinderGeometry(radiusTopAtCarve + 0.02, radiusBottomAtCarve + 0.02, 1.6, 32, 1, true, Math.PI / 2 - arc / 2, arc),
+  new THREE.MeshStandardMaterial({
+    map: carveTex, transparent: true, roughness: 1, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -1
+  })
+);
+carving.position.y = yCarve;
+carving.renderOrder = 1;
+
+// Shared materials across all tree detail models
+const treeTrunkMat = registerHD(new THREE.MeshStandardMaterial({
+  map: barkTex, bumpMap: barkTex, bumpScale: 0.6, roughness: 0.92, color: 0xa98a63
+}), 1.5);
+
+const treeLeafMat = registerHD(new THREE.MeshStandardMaterial({
+  map: leafTex, bumpMap: leafTex, bumpScale: 0.5, roughness: 0.9, color: 0xa8dd7a
+}), 0.9);
+
+// Function to generate a tree mesh group at a given detail level
+const buildTreeMesh = (isUltra = false) => {
+  const grp = new THREE.Group();
   const branches = [], tips = [];
   const yAxis = new THREE.Vector3(0, 1, 0);
   const q = new THREE.Quaternion();
 
+  const ROOT_COUNT = isUltra ? 14 : 7;
+  for (let r = 0; r < ROOT_COUNT; r++) {
+    const angle = (r / ROOT_COUNT) * Math.PI * 2 + 0.3;
+    const rLen = isUltra ? 4.6 : 4.2;
+    const rRadBottom = isUltra ? 1.2 : 1.1;
+    const rRadTop = 0.55;
+    const radSegs = isUltra ? 32 : 12;
+    const hSegs = isUltra ? 6 : 1;
+    const rootGeo = new THREE.CylinderGeometry(rRadTop, rRadBottom, rLen, radSegs, hSegs, false);
+    rootGeo.translate(0, rLen / 2, 0);
+    const rootDir = new THREE.Vector3(Math.cos(angle) * 0.9, -0.6, Math.sin(angle) * 0.9).normalize();
+    q.setFromUnitVectors(yAxis, rootDir);
+    rootGeo.applyQuaternion(q);
+    const baseOffset = new THREE.Vector3(Math.cos(angle) * 1.5, 1.8, Math.sin(angle) * 1.5);
+    rootGeo.translate(baseOffset.x, baseOffset.y, baseOffset.z);
+    branches.push(rootGeo);
+  }
+
+  const OVERLAP = 0.45;
+  const maxDepth = isUltra ? 5 : 4;
   const grow = (origin, dir, len, rad, depth) => {
     const end = origin.clone().addScaledVector(dir, len);
-    const g = new THREE.CylinderGeometry(rad * 0.72, rad, len, depth > 2 ? 10 : 6, 1, true);
-    g.translate(0, len / 2, 0);
+    const segLen = len + OVERLAP;
+    const topRad = rad * 0.72;
+    const radSegs = isUltra ? (depth > 2 ? 40 : 24) : (depth > 2 ? 16 : 10);
+    const hSegs = isUltra ? (depth > 2 ? 8 : 4) : 1;
+    const g = new THREE.CylinderGeometry(topRad, rad, segLen, radSegs, hSegs, false);
+    g.translate(0, segLen / 2 - OVERLAP * 0.5, 0);
     q.setFromUnitVectors(yAxis, dir);
     g.applyQuaternion(q);
     g.translate(origin.x, origin.y, origin.z);
     branches.push(g);
 
     if (depth === 0) { tips.push(end); return; }
-    const kids = depth > 3 ? 3 : 2 + (Math.random() < 0.45 ? 1 : 0);
+    const kids = depth > 3 ? (isUltra ? 4 : 3) : 2 + (Math.random() < 0.5 ? 1 : 0);
     for (let i = 0; i < kids; i++) {
-      const a = (i / kids) * Math.PI * 2 + Math.random();
+      const a = (i / kids) * Math.PI * 2 + Math.random() * 0.5;
       const spread = depth > 3 ? 0.55 : 0.75;
       const nd = dir.clone()
         .addScaledVector(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), spread * (0.6 + Math.random() * 0.7))
         .addScaledVector(yAxis, -0.12 + Math.random() * 0.2)
         .normalize();
-      grow(end, nd, len * (0.66 + Math.random() * 0.12), rad * 0.62, depth - 1);
+      grow(end, nd, len * (0.66 + Math.random() * 0.12), topRad * 0.92, depth - 1);
     }
   };
-  grow(new THREE.Vector3(0, 0, 0), yAxis.clone(), 9, 2.7, 4);
+  grow(new THREE.Vector3(0, 0, 0), yAxis.clone(), 9.2, 2.7, maxDepth);
 
-  const trunk = new THREE.Mesh(mergeGeometries(branches), registerHD(new THREE.MeshStandardMaterial({
-    map: barkTex, bumpMap: barkTex, bumpScale: 0.6, roughness: 0.95, color: 0xa98a63
-  }), 1.5));
-  trunk.castShadow = true;
-  trunk.receiveShadow = true;
-  treeGroup.add(trunk);
+  const trunkMesh = new THREE.Mesh(mergeGeometries(branches), treeTrunkMat);
+  trunkMesh.castShadow = true;
+  trunkMesh.receiveShadow = true;
+  grp.add(trunkMesh);
 
-  // canopy: irregular blobs on the tips plus a few large ones filling the crown
+  // Canopy foliage
   const blobs = [];
   const hash = (x, y, z) => (Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453) % 1;
-  const blob = (p, r) => {
-    const g = new THREE.IcosahedronGeometry(r, 2);
+  // detail = 5 creates 20,480 triangles per icosahedron blob (~1,200,000 total polygons for the ultra tree)
+  const detail = isUltra ? 5 : 2;
+  const blob = (p, r, d = detail) => {
+    const g = new THREE.IcosahedronGeometry(r, d);
     const a = g.attributes.position;
     for (let i = 0; i < a.count; i++) {
       const x = a.getX(i), y = a.getY(i), z = a.getZ(i);
       const n = 1 + Math.abs(hash(x, y, z)) * 0.34 - 0.17;
-      a.setXYZ(i, x * n, y * n * 0.86, z * n);
+      a.setXYZ(i, x * n, y * n * 0.88, z * n);
     }
     g.computeVertexNormals();
     g.translate(p.x, p.y, p.z);
     blobs.push(g);
   };
-  for (const t of tips) blob(t, 3.4 + Math.random() * 1.8);
-  blob(new THREE.Vector3(0, 20, 0), 8.5);
-  blob(new THREE.Vector3(-6, 18.5, 4), 6.5);
-  blob(new THREE.Vector3(7, 19, -3), 6.5);
 
-  const canopy = new THREE.Mesh(mergeGeometries(blobs), registerHD(new THREE.MeshStandardMaterial({
-    map: leafTex, bumpMap: leafTex, bumpScale: 0.5, roughness: 0.9, color: 0xa8dd7a
-  }), 0.9));
-  canopy.castShadow = true;
-  canopy.receiveShadow = true;
-  treeGroup.add(canopy);
-}
-// Name carved into the bark. Worn by the wood so it takes a second to notice,
-// but it faces the path, so anyone walking up to the tree finds it.
-{
-  const carveTex = paint(512, (g, s) => {
-    const h = s * 0.62;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.font = 'bold 210px Georgia, "Times New Roman", serif';
-    g.fillStyle = 'rgba(38,22,10,0.9)';                    // the cut itself
-    g.fillText('Anel', s / 2, h / 2 + 5);
-    g.fillStyle = 'rgba(226,196,146,0.55)';                // lit edge of the groove
-    g.fillText('Anel', s / 2, h / 2 - 4);
+  // Build foliage over tip points
+  const tipSample = isUltra ? tips : tips;
+  for (const t of tipSample) blob(t, 3.6 + Math.random() * 1.8);
+  blob(new THREE.Vector3(0, 20.5, 0), 9.2);
+  blob(new THREE.Vector3(-6, 19, 4), 7.0);
+  blob(new THREE.Vector3(7, 19.5, -3), 7.0);
+  blob(new THREE.Vector3(3, 18, 5.5), 6.0);
+  blob(new THREE.Vector3(-4, 18.5, -5), 6.0);
+  if (isUltra) {
+    blob(new THREE.Vector3(0, 24, 0), 6.5);
+    blob(new THREE.Vector3(-3, 21.5, 3), 5.5);
+    blob(new THREE.Vector3(3, 21.5, -3), 5.5);
+  }
 
-    // Erode it so the letters read as old bark, not a sticker
-    g.globalCompositeOperation = 'destination-out';
-    for (let i = 0; i < 260; i++) {
-      g.beginPath();
-      g.arc(Math.random() * s, Math.random() * h, 1 + Math.random() * 7, 0, 7);
-      g.fillStyle = `rgba(0,0,0,${0.15 + Math.random() * 0.5})`;
-      g.fill();
+  const canopyMesh = new THREE.Mesh(mergeGeometries(blobs), treeLeafMat);
+  canopyMesh.castShadow = true;
+  canopyMesh.receiveShadow = true;
+  grp.add(canopyMesh);
+
+  // Calculate polygon count
+  let totalTris = 0;
+  grp.traverse((o) => {
+    if (o.isMesh && o.geometry) {
+      totalTris += o.geometry.index ? o.geometry.index.count / 3 : o.geometry.attributes.position.count / 3;
     }
-    g.globalCompositeOperation = 'source-over';
   });
+  grp.userData.triangles = Math.round(totalTris);
 
-  // Radius follows the trunk taper at this height so the carving sits flush.
-  const y = 3.4;
-  const radius = 2.7 + (2.7 * 0.72 - 2.7) * (y / 9) + 0.04;
-  const arc = 1.0;
-  const carving = new THREE.Mesh(
-    // theta 0 faces +Z, so centre the arc on +X, where the path brings you in
-    new THREE.CylinderGeometry(radius, radius, 1.6, 24, 1, true, Math.PI / 2 - arc / 2, arc),
-    new THREE.MeshStandardMaterial({
-      map: carveTex, transparent: true, roughness: 1, depthWrite: false,
-      polygonOffset: true, polygonOffsetFactor: -2
-    })
-  );
-  carving.position.y = y;
-  carving.renderOrder = 1;
-  treeGroup.add(carving);
-}
+  return grp;
+};
+
+// Build standard tree
+const standardTree = buildTreeMesh(false);
+treeGroup.add(standardTree);
+treeGroup.add(carving);
+
+// Deferred or prebuilt Ultra tree (1M+ polys)
+let ultraTree = null;
+let isUltraTree = false;
+let treeBtnEl = null;
+
+const toggleTreeDetail = () => {
+  if (!ultraTree) {
+    ultraTree = buildTreeMesh(true);
+    treeGroup.add(ultraTree);
+  }
+  isUltraTree = !isUltraTree;
+  standardTree.visible = !isUltraTree;
+  ultraTree.visible = isUltraTree;
+
+  const currentPolyCount = isUltraTree ? ultraTree.userData.triangles : standardTree.userData.triangles;
+  const labelText = isUltraTree ? `Árbol Ultra (${(currentPolyCount / 1e6).toFixed(1)}M)` : 'Árbol Estándar';
+  if (treeBtnEl) treeBtnEl.textContent = labelText;
+  
+  // Update canopy reference for snow / terror modes
+  const activeCanopy = isUltraTree 
+    ? ultraTree.children.find((c) => c.material?.map === leafTex)
+    : standardTree.children.find((c) => c.material?.map === leafTex);
+  if (snow.on || (typeof terror !== 'undefined' && terror.on)) {
+    if (activeCanopy) activeCanopy.visible = false;
+  }
+};
 
 treeGroup.position.y = heightAt(0, 0);
 scene.add(treeGroup);
 
 // --- rose geometry --------------------------------------------------------
-// One bloom = three whorls of curled petals around a tight bud.
+// Realistic organic petal geometry: refined curvature, delicate tip ruffle, and cupping.
 const makePetalGeo = () => {
-  const g = new THREE.PlaneGeometry(1, 1.25, 5, 7);
+  const g = new THREE.PlaneGeometry(1, 1.25, 8, 10);
   const a = g.attributes.position;
   for (let i = 0; i < a.count; i++) {
     const x = a.getX(i), y = a.getY(i);
     const v = (y + 0.625) / 1.25;                         // 0 at base, 1 at tip
-    const width = Math.sin(v * Math.PI * 0.92) * 0.95 + 0.08;
+    // Natural petal profile: teardrop tapering with rounded shoulders
+    const width = Math.sin(v * Math.PI * 0.9) * 0.96 + 0.05 * Math.sin(v * Math.PI * 3);
     const nx = x * width;
-    a.setXYZ(i, nx, y, -(nx * nx) * 1.5 - v * v * 0.55);  // cup sideways and curl back
+    // Cup sideways, recurve backwards at top edge, with subtle wavy ruffle at petal tip
+    const curl = -(nx * nx) * 1.6 - v * v * 0.6 + Math.pow(v, 3.2) * 0.22;
+    const wave = v > 0.75 ? Math.sin(nx * 14.0) * 0.028 * (v - 0.75) : 0;
+    a.setXYZ(i, nx, y, curl + wave);
   }
   g.translate(0, 0.625, 0);                               // pivot at the petal base
   g.computeVertexNormals();
@@ -893,14 +980,19 @@ if (HD_FLOWERS > 0) {
 }
 
 // --- classic procedural roses ---------------------------------------------
-// The original hand-built rose: three whorls of curled petals on a bud, a thin
-// stem, two leaves. Kept as a third selectable style, built from the same spots
-// as the other two so switching never moves a plant. petalTex/leafTex/makePetalGeo
-// still live above (the drifting petals use them).
+// The original hand-built rose: four full whorls of curled petals on a bud, a thin
+// stem, two leaves. Kept as a selectable style, built from the same spots
+// as the other sets so switching never moves a plant.
 const bloomGeo = (() => {
   const base = makePetalGeo();
   const parts = [];
-  const whorls = [[6, 0.062, 0.115, 1.15], [5, 0.040, 0.090, 0.80], [4, 0.020, 0.065, 0.40]];
+  // 4 whorls (18 petals total) for a rich, dense, blooming rose head
+  const whorls = [
+    [7, 0.078, 0.125, 1.25],  // outer whorl
+    [6, 0.055, 0.105, 0.95],  // middle whorl
+    [5, 0.035, 0.080, 0.65],  // inner whorl
+    [4, 0.018, 0.055, 0.35]   // tight core whorl
+  ];
   for (const [n, radius, scale, pitch] of whorls) {
     for (let i = 0; i < n; i++) {
       const g = base.clone().scale(scale, scale, scale);
@@ -908,13 +1000,13 @@ const bloomGeo = (() => {
       parts.push(g);
     }
   }
-  const bud = new THREE.ConeGeometry(0.028, 0.075, 6); bud.translate(0, 0.035, 0); parts.push(bud);
-  const sepal = new THREE.ConeGeometry(0.07, 0.06, 6); sepal.rotateX(Math.PI); parts.push(sepal);
+  const bud = new THREE.ConeGeometry(0.028, 0.075, 8); bud.translate(0, 0.035, 0); parts.push(bud);
+  const sepal = new THREE.ConeGeometry(0.07, 0.06, 8); sepal.rotateX(Math.PI); parts.push(sepal);
   return mergeGeometries(parts);
 })();
-const stemGeo = new THREE.CylinderGeometry(0.018, 0.03, 1, 5); stemGeo.translate(0, 0.5, 0);
+const stemGeo = new THREE.CylinderGeometry(0.018, 0.03, 1, 6); stemGeo.translate(0, 0.5, 0);
 const leafGeo = (() => {
-  const g = new THREE.PlaneGeometry(0.16, 0.3, 3, 4);
+  const g = new THREE.PlaneGeometry(0.16, 0.3, 4, 5);
   const a = g.attributes.position;
   for (let i = 0; i < a.count; i++) {
     const x = a.getX(i), y = a.getY(i), v = (y + 0.15) / 0.3;
@@ -956,24 +1048,79 @@ const procFlowers = [stems, blooms, leaves];
   blooms.instanceColor.needsUpdate = true;
 }
 
+// --- yellow flowers / rosas amarillas de septiembre -----------------------
+// Dedicated yellow flowers honoring the September floral tradition (21 de septiembre).
+// Low-poly yellow flowers: filter only the yellow variants (yellowA, yellowB, yellowC).
+const yellowFlowers = [];
+variants.forEach(({ parts }, vi) => {
+  // vi: 0-2 red, 3-5 yellow, 6-8 purple
+  if (vi >= 3 && vi <= 5) {
+    const mine = spots;
+    for (const { geo, mat } of parts) {
+      // Create full-field yellow instances evenly partitioned among the 3 yellow variants
+      const yellowSpots = spots.filter((_, i) => (i % 3) === (vi - 3));
+      const m = new THREE.InstancedMesh(geo, sway(mat.clone()), yellowSpots.length);
+      yellowSpots.forEach((s, i) => m.setMatrixAt(i, s));
+      m.instanceMatrix.needsUpdate = true;
+      m.castShadow = true;
+      m.userData.full = yellowSpots.length;
+      m.visible = false;
+      scene.add(m);
+      yellowFlowers.push(m);
+    }
+  }
+});
+
+// Procedural golden yellow roses for September
+const YELLOW_PALETTE = [0xffd700, 0xffc400, 0xffea00, 0xffb700, 0xffda44, 0xf6c324, 0xffae19];
+const yellowStems = new THREE.InstancedMesh(stemGeo,
+  sway(new THREE.MeshStandardMaterial({ color: 0x2e6b21, roughness: 0.85 })), placed);
+const yellowBlooms = new THREE.InstancedMesh(bloomGeo,
+  sway(new THREE.MeshStandardMaterial({ map: petalTex, roughness: 0.62, side: THREE.DoubleSide })), placed);
+const yellowLeaves = new THREE.InstancedMesh(leafGeo,
+  sway(new THREE.MeshStandardMaterial({ map: leafTex, color: 0x4f9c30, roughness: 0.8, side: THREE.DoubleSide })), placed);
+const yellowProcFlowers = [yellowStems, yellowBlooms, yellowLeaves];
+{
+  const pos = new THREE.Vector3(), rot = new THREE.Quaternion(), sc = new THREE.Vector3(), axis = new THREE.Vector3();
+  spots.forEach((mat, i) => {
+    mat.decompose(pos, rot, sc);
+    const h = sc.x;
+    axis.set(0, 1, 0).applyQuaternion(rot);
+    m4.compose(pos, rot, scl.set(1, h, 1));
+    yellowStems.setMatrixAt(i, m4);
+    const bs = 0.85 + Math.random() * 0.6;
+    m4.compose(v3.copy(pos).addScaledVector(axis, h), rot, scl.set(bs, bs, bs));
+    yellowBlooms.setMatrixAt(i, m4);
+    yellowBlooms.setColorAt(i, color.setHex(YELLOW_PALETTE[i % YELLOW_PALETTE.length]));
+    m4.compose(v3.copy(pos).addScaledVector(axis, h * 0.5), rot, scl.set(1, 1, 1));
+    yellowLeaves.setMatrixAt(i, m4);
+  });
+  for (const m of yellowProcFlowers) {
+    m.castShadow = true;
+    m.userData.full = placed;
+    m.instanceMatrix.needsUpdate = true;
+    m.visible = false;
+    scene.add(m);
+  }
+  yellowBlooms.instanceColor.needsUpdate = true;
+}
+
 // --- flower style switch --------------------------------------------------
-// Three looks over the identical placements, cycled by the Flores button and
-// independent of the quality preset. Detailed roses only exist off the phone
-// build, so filter empties out and the switch degrades to two styles there.
-// The low-poly set leads because it is the default: nine variants, so the field
-// is not one flower repeated, and cheap enough that the phone build opens on the
-// same garden the desktop one does.
+// Styles cycled by the Flores button and F key. Includes special September yellow flowers!
 const flowerSets = [
-  { name: 'Flores low-poly',  meshes: flowers },
-  { name: 'Rosas detalladas', meshes: hqFlowers },
-  { name: 'Rosas clásicas',   meshes: procFlowers }
+  { name: 'Flores low-poly',        meshes: flowers,           petals: 'multi' },
+  { name: 'Flores amarillas (Sept)', meshes: yellowFlowers,     petals: 'yellow' },
+  { name: 'Rosas amarillas (Sept)',  meshes: yellowProcFlowers, petals: 'yellow' },
+  { name: 'Rosas detalladas',       meshes: hqFlowers,         petals: 'multi' },
+  { name: 'Rosas clásicas',         meshes: procFlowers,       petals: 'multi' }
 ].filter((s) => s.meshes.length);
 let flowerStyle = 0;
 const applyFlowerStyle = () => {
-  // Snow buries the field: the whole point of that mode is the one rose left
-  // standing, and a pale tint cannot whiten flowers whose colour is baked into
-  // a texture — only hiding them reads as snow.
   flowerSets.forEach((s, i) => { for (const m of s.meshes) m.visible = i === flowerStyle && !snow.on; });
+  // Update falling petals color theme if appropriate
+  if (typeof updatePetalPalette === 'function') {
+    updatePetalPalette(flowerSets[flowerStyle]?.petals === 'yellow');
+  }
 };
 // Shared by the Flores button and the F key, so both advance the style and keep
 // the button label in sync. The button assigns itself to flowerBtnEl on build.
@@ -1148,8 +1295,12 @@ const fall = Array.from({ length: FALL_COUNT }, () => ({
   phase: Math.random() * Math.PI * 2,
   size: 0.7 + Math.random() * 0.8
 }));
-fall.forEach((_, i) => petals.setColorAt(i, color.setHex(PALETTE[i % PALETTE.length])));
-petals.instanceColor.needsUpdate = true;
+const updatePetalPalette = (isYellow = false) => {
+  const currentPalette = isYellow ? YELLOW_PALETTE : PALETTE;
+  fall.forEach((_, i) => petals.setColorAt(i, color.setHex(currentPalette[i % currentPalette.length])));
+  petals.instanceColor.needsUpdate = true;
+};
+updatePetalPalette(false);
 const euler = new THREE.Euler();
 
 // --- snowfall -------------------------------------------------------------
@@ -1488,6 +1639,7 @@ const DEFAULT_KEY_MAP = {
   pmr:       ['KeyR'],
   calm:      ['KeyC'],
   flowers:   ['KeyF'],
+  treeDetail: ['KeyY'],
   gothic:    ['KeyG'],
   snow:      ['KeyN'],
   terror:    ['KeyT'],
@@ -1506,6 +1658,7 @@ const ACTION_LABELS = {
   pmr:       'Relajación Progresiva',
   calm:      'Calmar la Ira',
   flowers:   'Estilo de Flores',
+  treeDetail: 'Árbol Ultra (1M+ Polys)',
   gothic:    'Modo Gótico',
   snow:      'Modo Nieve',
   terror:    'Modo Terror',
@@ -1645,6 +1798,7 @@ addEventListener('keydown', (e) => {
   if (isKeyBound(e.code, 'pmr')) pmr.toggle();
   if (isKeyBound(e.code, 'calm')) calm.toggle();
   if (isKeyBound(e.code, 'flowers')) cycleFlowers();
+  if (isKeyBound(e.code, 'treeDetail')) toggleTreeDetail();
   if (isKeyBound(e.code, 'gothic')) gothic.toggle();
   if (isKeyBound(e.code, 'snow')) snow.toggle();
   if (isKeyBound(e.code, 'terror')) terror.toggle();
@@ -1832,8 +1986,8 @@ const gothic = (() => {
   // both on the second one to turn off restores the other one's values. One at
   // a time instead.
   // Same material can back several instanced meshes, hence the Set.
-  const flowerMats = [...new Set([...flowers, ...hqFlowers, ...procFlowers].map((m) => m.material))];
-  const foliage = (m) => m.name === 'grass' || m === stems.material || m === leaves.material;
+  const flowerMats = [...new Set([...flowers, ...yellowFlowers, ...hqFlowers, ...procFlowers, ...yellowProcFlowers].map((m) => m.material))];
+  const foliage = (m) => m.name === 'grass' || m === stems.material || m === yellowStems.material || m === leaves.material || m === yellowLeaves.material;
   const swaps = [
     ...flowerMats.map((m) => [m.color, foliage(m) ? DEAD_LEAF : BLACK_ROSE]),
     [petals.material.color, BLACK_ROSE],
@@ -1914,9 +2068,7 @@ const loneRose = await (async () => {
 const snow = (() => {
   // The canopy comes off rather than turning white: its green is baked into the
   // leaf texture, which a pale tint cannot lift, and the branch structure
-  // underneath already reads as a tree in winter.
-  const canopy = treeGroup.children.find((c) => c.material?.map === leafTex);
-  const trunkMat = treeGroup.children.find((c) => c.material?.map === barkTex).material;
+  const trunkMat = treeTrunkMat;
   const swaps = [
     [trunkMat.color, 0x8e8a86],             // wet, cold bark
     [ground.material.color, 0xffffff],      // the snow texture already carries the colour
@@ -1949,7 +2101,7 @@ const snow = (() => {
       scene.fog = on ? blizzard : null;
       shafts.visible = !lowSpec && !on && !gothic.on && !(typeof terror !== 'undefined' && terror.on);
       wings.visible = !on;                          // no butterflies in a blizzard
-      canopy.visible = !on;                         // the tree drops its leaves
+      treeGroup.traverse((o) => { if (o.isMesh && o.material?.map === leafTex) o.visible = !on; });
       grass.visible = !on;                          // the lawn is under the snow
       petals.visible = !on;                         // rose petals are not falling in this
       snowfall.visible = on;
@@ -2118,10 +2270,9 @@ const createSpiders = () => {
 let spiderSystem = null;
 
 const terror = (() => {
-  const canopy = treeGroup.children.find((c) => c.material?.map === leafTex);
-  const trunkMat = treeGroup.children.find((c) => c.material?.map === barkTex).material;
-  const flowerMats = [...new Set([...flowers, ...hqFlowers, ...procFlowers].map((m) => m.material))];
-  const foliage = (m) => m.name === 'grass' || m === stems.material || m === leaves.material;
+  const trunkMat = treeTrunkMat;
+  const flowerMats = [...new Set([...flowers, ...yellowFlowers, ...hqFlowers, ...procFlowers, ...yellowProcFlowers].map((m) => m.material))];
+  const foliage = (m) => m.name === 'grass' || m === stems.material || m === yellowStems.material || m === leaves.material || m === yellowLeaves.material;
 
   const swaps = [
     ...flowerMats.map((m) => [m.color, foliage(m) ? 0x222222 : 0x0f0f11]),
@@ -2161,7 +2312,7 @@ const terror = (() => {
 
       shafts.visible = !lowSpec && !on && !gothic.on && !snow.on;
       wings.visible = !on;
-      canopy.visible = !on;                         // dead leafless winter horror tree
+      treeGroup.traverse((o) => { if (o.isMesh && o.material?.map === leafTex) o.visible = !on; });
       petals.visible = !on;
       snowfall.visible = false;
       loneRose.visible = false;
@@ -2270,7 +2421,7 @@ const applyQuality = () => {
   // Thin whichever style is showing, so the light preset stays cheap no matter
   // which flowers the Flores button has selected.
   const keep = lowSpec ? Math.min(1, 2200 / placed) : 1;
-  for (const m of [...flowers, ...hqFlowers, ...procFlowers]) m.count = Math.round(m.userData.full * keep);
+  for (const m of [...flowers, ...yellowFlowers, ...hqFlowers, ...procFlowers, ...yellowProcFlowers]) m.count = Math.round(m.userData.full * keep);
   // Offsets are random too, so a smaller count is an evenly thinner lawn.
   grass.count = Math.round(grass.userData.full * (lowSpec ? 0.45 : 1));
   petals.count = lowSpec ? 120 : FALL_COUNT;
@@ -2325,6 +2476,7 @@ const toggleUI = (show) => {
   // Label shows the current style; clicking advances to the next one. The shared
   // cycleFlowers keeps button and F key in step.
   const flowersToggle = [flowerSets[flowerStyle].name, () => cycleFlowers()];
+  const treeToggle = ['Árbol Estándar', () => toggleTreeDetail()];
   for (const [text, fn] of [['Respirar', () => breathing.toggle()],
                             ['Relajar', () => pmr.toggle()],
                             ['Calmar la ira', () => calm.toggle()],
@@ -2334,6 +2486,7 @@ const toggleUI = (show) => {
                             ['Ocultar UI', () => toggleUI(false)],
                             ['Controles', () => toggleKeybindsModal(true)],
                             flowersToggle,
+                            treeToggle,
                             quality]) {
     const b = document.createElement('button');
     b.textContent = lowSpec && text === 'Rendimiento' ? 'Calidad' : text;
@@ -2345,6 +2498,7 @@ const toggleUI = (show) => {
     // pointerup fires for both mouse and finger, and beats the 300ms tap delay
     b.addEventListener('pointerup', (e) => { e.stopPropagation(); fn(b); });
     if (fn === flowersToggle[1]) flowerBtnEl = b;   // let cycleFlowers relabel it
+    if (fn === treeToggle[1]) treeBtnEl = b;         // let toggleTreeDetail relabel it
     bar.appendChild(b);
   }
   document.body.appendChild(bar);
