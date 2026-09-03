@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   Creation Date: 2026-07-20
-  Last Modified Date: 2026-07-26
+  Last Modified Date: 2026-09-03
   Description: First-person walkable rose garden on a hill, with a procedural tree and canvas-generated textures.
   Author: enigmak9
 -->
@@ -148,7 +148,7 @@ const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
 const WORLD = 160;
 const ROSE_COUNT = isTouch ? 2200 : 7500;
-const GROUND_SEGMENTS = isTouch ? 160 : 420;
+const GROUND_SEGMENTS = isTouch ? 240 : 720;
 const FALL_COUNT = isTouch ? 120 : 500;
 const PATH_HALF_WIDTH = 2.4;
 const HILL_H = 15, HILL_R = 46;
@@ -414,7 +414,7 @@ const petalTex = paint(256, (g, s) => {
 // Low sun: long shadows and a horizon that burns pale gold.
 const sunDir = new THREE.Vector3(0.38, 0.17, -0.91).normalize();
 const sky = new THREE.Mesh(
-  new THREE.SphereGeometry(450, 32, 16),
+  new THREE.SphereGeometry(450, 64, 32),
   new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
     uniforms: {
@@ -461,7 +461,7 @@ const hemi = new THREE.HemisphereLight(0xffdcae, 0x5d7a3a, 0.95);
 scene.add(hemi);
 
 const disc = new THREE.Mesh(
-  new THREE.CircleGeometry(22, 32),
+  new THREE.CircleGeometry(22, 64),
   new THREE.MeshBasicMaterial({ color: 0xfff6dc, fog: false, depthWrite: false })
 );
 disc.position.copy(sunDir).multiplyScalar(400);
@@ -498,7 +498,7 @@ const curve = new THREE.CatmullRomCurve3(
     return new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r);
   }), true, 'catmullrom', 0.5
 );
-const SAMPLES = 600;
+const SAMPLES = 1200;
 const pathPts = curve.getSpacedPoints(SAMPLES);
 
 {
@@ -592,14 +592,14 @@ const buildTreeMesh = (isUltra = false) => {
   const yAxis = new THREE.Vector3(0, 1, 0);
   const q = new THREE.Quaternion();
 
-  const ROOT_COUNT = isUltra ? 14 : 7;
+  const ROOT_COUNT = isUltra ? 14 : 9;
   for (let r = 0; r < ROOT_COUNT; r++) {
     const angle = (r / ROOT_COUNT) * Math.PI * 2 + 0.3;
     const rLen = isUltra ? 4.6 : 4.2;
     const rRadBottom = isUltra ? 1.2 : 1.1;
     const rRadTop = 0.55;
-    const radSegs = isUltra ? 32 : 12;
-    const hSegs = isUltra ? 6 : 1;
+    const radSegs = isUltra ? 32 : 18;
+    const hSegs = isUltra ? 6 : 3;
     const rootGeo = new THREE.CylinderGeometry(rRadTop, rRadBottom, rLen, radSegs, hSegs, false);
     rootGeo.translate(0, rLen / 2, 0);
     const rootDir = new THREE.Vector3(Math.cos(angle) * 0.9, -0.6, Math.sin(angle) * 0.9).normalize();
@@ -616,8 +616,8 @@ const buildTreeMesh = (isUltra = false) => {
     const end = origin.clone().addScaledVector(dir, len);
     const segLen = len + OVERLAP;
     const topRad = rad * 0.72;
-    const radSegs = isUltra ? (depth > 2 ? 40 : 24) : (depth > 2 ? 16 : 10);
-    const hSegs = isUltra ? (depth > 2 ? 8 : 4) : 1;
+    const radSegs = isUltra ? (depth > 2 ? 40 : 24) : (depth > 2 ? 24 : 14);
+    const hSegs = isUltra ? (depth > 2 ? 8 : 4) : 2;
     const g = new THREE.CylinderGeometry(topRad, rad, segLen, radSegs, hSegs, false);
     g.translate(0, segLen / 2 - OVERLAP * 0.5, 0);
     q.setFromUnitVectors(yAxis, dir);
@@ -648,7 +648,7 @@ const buildTreeMesh = (isUltra = false) => {
   const blobs = [];
   const hash = (x, y, z) => (Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453) % 1;
   // detail = 5 creates 20,480 triangles per icosahedron blob (~1,200,000 total polygons for the ultra tree)
-  const detail = isUltra ? 5 : 2;
+  const detail = isUltra ? 5 : 3;
   const blob = (p, r, d = detail) => {
     const g = new THREE.IcosahedronGeometry(r, d);
     const a = g.attributes.position;
@@ -731,7 +731,7 @@ scene.add(treeGroup);
 // --- rose geometry --------------------------------------------------------
 // Realistic organic petal geometry: refined curvature, delicate tip ruffle, and cupping.
 const makePetalGeo = () => {
-  const g = new THREE.PlaneGeometry(1, 1.25, 8, 10);
+  const g = new THREE.PlaneGeometry(1, 1.25, 18, 22);
   const a = g.attributes.position;
   for (let i = 0; i < a.count; i++) {
     const x = a.getX(i), y = a.getY(i);
@@ -900,12 +900,9 @@ variants.forEach(({ parts }, vi) => {
 // two sets by visibility, reusing the exact same placements so nothing shifts.
 const ROSE_HD_URLS = ['rozowa_roza', 'zolta_roza', 'biala_roza', 'fioletowa_roza', 'herbaciana_roza', 'rose']
   .map((n) => `assets/flowers/hd/${n}.glb`);
-// Detailed instances shown in the high preset. Deliberately a small fraction of
-// the field: at ~10k triangles a plant, 4000 of them put 40M triangles through
-// the vertex stage every frame, which is what made this style unusable on a
-// laptop GPU. Seven hundred of them still read as a rose garden from the path,
-// and the light preset thins that again.
-const HD_FLOWERS = isTouch ? 0 : 700;
+// Detailed instances shown in the high preset. Deliberately placed where they
+// will actually be seen: along the path, with high polygon density.
+const HD_FLOWERS = isTouch ? 0 : 1400;
 
 // A 2048 baseColor map costs ~22MB of video memory once mipmapped, and these
 // roses carry nine of them between the field set and the lone snow rose — most
@@ -986,12 +983,13 @@ if (HD_FLOWERS > 0) {
 const bloomGeo = (() => {
   const base = makePetalGeo();
   const parts = [];
-  // 4 whorls (18 petals total) for a rich, dense, blooming rose head
+  // 5 whorls (25 petals total) for a rich, dense, blooming rose head
   const whorls = [
-    [7, 0.078, 0.125, 1.25],  // outer whorl
-    [6, 0.055, 0.105, 0.95],  // middle whorl
-    [5, 0.035, 0.080, 0.65],  // inner whorl
-    [4, 0.018, 0.055, 0.35]   // tight core whorl
+    [8, 0.082, 0.130, 1.30],  // outermost whorl
+    [6, 0.065, 0.115, 1.05],  // outer whorl
+    [5, 0.048, 0.095, 0.80],  // middle whorl
+    [4, 0.030, 0.075, 0.55],  // inner whorl
+    [2, 0.015, 0.050, 0.28]   // core bud whorl
   ];
   for (const [n, radius, scale, pitch] of whorls) {
     for (let i = 0; i < n; i++) {
@@ -1000,13 +998,13 @@ const bloomGeo = (() => {
       parts.push(g);
     }
   }
-  const bud = new THREE.ConeGeometry(0.028, 0.075, 8); bud.translate(0, 0.035, 0); parts.push(bud);
-  const sepal = new THREE.ConeGeometry(0.07, 0.06, 8); sepal.rotateX(Math.PI); parts.push(sepal);
+  const bud = new THREE.ConeGeometry(0.028, 0.075, 16); bud.translate(0, 0.035, 0); parts.push(bud);
+  const sepal = new THREE.ConeGeometry(0.07, 0.06, 16); sepal.rotateX(Math.PI); parts.push(sepal);
   return mergeGeometries(parts);
 })();
-const stemGeo = new THREE.CylinderGeometry(0.018, 0.03, 1, 6); stemGeo.translate(0, 0.5, 0);
+const stemGeo = new THREE.CylinderGeometry(0.018, 0.03, 1, 12); stemGeo.translate(0, 0.5, 0);
 const leafGeo = (() => {
-  const g = new THREE.PlaneGeometry(0.16, 0.3, 4, 5);
+  const g = new THREE.PlaneGeometry(0.16, 0.3, 8, 10);
   const a = g.attributes.position;
   for (let i = 0; i < a.count; i++) {
     const x = a.getX(i), y = a.getY(i), v = (y + 0.15) / 0.3;
@@ -1174,13 +1172,15 @@ pathMask.flipY = false;                                        // canvas row ord
 // under this low sun turn the field into dark slivers, up-facing ones catch the
 // same light as the ground and keep the carpet soft.
 const bladeGeo = (() => {
-  const g = new THREE.PlaneGeometry(0.05, 1, 1, 4);
+  const g = new THREE.PlaneGeometry(0.05, 1, 2, 7);
   const p = g.attributes.position;
   const n = [];
   for (let i = 0; i < p.count; i++) {
     const v = p.getY(i) + 0.5;                        // 0 at the base, 1 at the tip
-    p.setX(i, p.getX(i) * (1 - v * 0.8));
-    p.setZ(i, v * v * 0.1);
+    const x = p.getX(i);
+    // Taper toward tip and add realistic midrib curl
+    p.setX(i, x * (1 - v * 0.82));
+    p.setZ(i, v * v * 0.12 + Math.abs(x) * 0.02);
     n.push(0, 1, 0);
   }
   g.translate(0, 0.5, 0);                             // pivot at the root
@@ -1475,7 +1475,7 @@ const shafts = new THREE.Group();
     const a = (i / 4) * Math.PI * 2 + 0.6;
     const r = 9 + Math.random() * 7;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 2.4, 22, 7, 1, true), mat);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 2.4, 22, 16, 1, true), mat);
     shaft.quaternion.copy(axis);
     shaft.position.set(x, heightAt(x, z) + 11, z);
     shaft.renderOrder = 2;
@@ -1823,11 +1823,11 @@ const makeDisc = (hex, radius, y) => {
   g.position.set(0, y, -1.2);
   g.visible = false;
   const disc = new THREE.Mesh(
-    new THREE.CircleGeometry(radius, 48),
+    new THREE.CircleGeometry(radius, 96),
     new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.25, depthTest: false })
   );
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(radius, radius * 1.07, 48),
+    new THREE.RingGeometry(radius, radius * 1.07, 96),
     new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthTest: false })
   );
   disc.renderOrder = ring.renderOrder = 999;
@@ -2136,14 +2136,14 @@ const createSpiders = () => {
 
     // Body (Abdomen + Cephalothorax)
     const bodyGroup = new THREE.Group();
-    const abdomenGeo = new THREE.SphereGeometry(1.2, 12, 10);
+    const abdomenGeo = new THREE.SphereGeometry(1.2, 24, 18);
     abdomenGeo.scale(0.85, 0.75, 1.35);
     const abdomen = new THREE.Mesh(abdomenGeo, spiderMat);
     abdomen.position.set(0, 0, -0.6);
     abdomen.castShadow = true;
     bodyGroup.add(abdomen);
 
-    const thoraxGeo = new THREE.SphereGeometry(0.7, 10, 8);
+    const thoraxGeo = new THREE.SphereGeometry(0.7, 20, 16);
     thoraxGeo.scale(0.9, 0.7, 0.9);
     const thorax = new THREE.Mesh(thoraxGeo, spiderMat);
     thorax.position.set(0, -0.05, 0.65);
@@ -2153,10 +2153,10 @@ const createSpiders = () => {
     // Glowing dim grey-white eyes
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0xeeeeee });
     for (let e = -1; e <= 1; e += 2) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 6), eyeMat);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 12), eyeMat);
       eye.position.set(e * 0.22, 0.15, 1.25);
       bodyGroup.add(eye);
-      const eye2 = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), eyeMat);
+      const eye2 = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 12), eyeMat);
       eye2.position.set(e * 0.38, 0.08, 1.15);
       bodyGroup.add(eye2);
     }
@@ -2170,13 +2170,13 @@ const createSpiders = () => {
     const LEG_FEMUR = 3.6;
     const LEG_TIBIA = 6.2;
 
-    const coxaGeo = new THREE.CylinderGeometry(0.08, 0.11, LEG_COXA, 5);
+    const coxaGeo = new THREE.CylinderGeometry(0.08, 0.11, LEG_COXA, 12);
     coxaGeo.translate(0, LEG_COXA / 2, 0);
 
-    const femurGeo = new THREE.CylinderGeometry(0.045, 0.08, LEG_FEMUR, 5);
+    const femurGeo = new THREE.CylinderGeometry(0.045, 0.08, LEG_FEMUR, 12);
     femurGeo.translate(0, LEG_FEMUR / 2, 0);
 
-    const tibiaGeo = new THREE.CylinderGeometry(0.02, 0.045, LEG_TIBIA, 5);
+    const tibiaGeo = new THREE.CylinderGeometry(0.02, 0.045, LEG_TIBIA, 12);
     tibiaGeo.translate(0, -LEG_TIBIA / 2, 0);
 
     // Natural spider leg radial distribution angles (pointing forward-diagonal, sideways, and rear-diagonal)
